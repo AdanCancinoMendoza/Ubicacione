@@ -52,15 +52,15 @@
     dom.statusDesc.textContent = desc;
 
     if (mode === 'live') {
-      dom.signalIcon.textContent = '🟢';
+      dom.signalIcon.textContent = '';
       dom.retryBtn.classList.add('hidden');
       dom.finishBtn.classList.remove('hidden');
     } else if (mode === 'waiting') {
-      dom.signalIcon.textContent = '📍';
+      dom.signalIcon.textContent = '';
       dom.retryBtn.classList.add('hidden');
       dom.finishBtn.classList.add('hidden');
     } else {
-      dom.signalIcon.textContent = '⏸️';
+      dom.signalIcon.textContent = '';
       dom.retryBtn.classList.remove('hidden');
       dom.finishBtn.classList.add('hidden');
     }
