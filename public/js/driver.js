@@ -84,7 +84,7 @@
     if (!('wakeLock' in navigator)) return;
     try {
       state.wakeLock = await navigator.wakeLock.request('screen');
-      dom.wakeLockNote.textContent = 'La pantalla permanecerá activa automáticamente mientras compartes tu ubicación.';
+      dom.wakeLockNote.textContent = 'Mantén esta pantalla abierta mientras esperas tu turno.';
       state.wakeLock.addEventListener('release', () => {
         state.wakeLock = null;
       });
@@ -139,10 +139,10 @@
       hideAlert();
       setStatus(
         'live',
-        'Compartiendo ubicación en vivo',
-        'Tu ubicación se está actualizando automáticamente.'
+        'Turno numero 1',
+        'En un segundo te atendemos.'
       );
-      dom.lastUpdateText.textContent = `Último envío: ${new Date().toLocaleTimeString()}`;
+      dom.lastUpdateText.textContent = `Última actualización: ${new Date().toLocaleTimeString()}`;
       dom.lastUpdateText.classList.remove('hidden');
     } catch (err) {
       showAlert(`Sin conexión (${err.message}). Intentando nuevamente...`, true);
@@ -154,25 +154,25 @@
       stopWatching(false);
       setStatus(
         'stopped',
-        'Permiso de ubicación requerido',
-        'Permite el acceso a la ubicación en tu navegador y toca "Activar ubicación".'
+        'Permiso requerido',
+        'Permite el acceso en tu navegador y toca "Reintentar".'
       );
       showAlert('Permiso bloqueado: actívalo en el ícono de ajustes junto a la barra de direcciones.');
     } else if (err.code === 2) {
-      showAlert('Sin señal GPS. Verifica que la ubicación de tu celular esté encendida.', true);
+      showAlert('Sin conexión. Verifica la configuración de tu celular.', true);
     } else if (err.code === 3) {
-      showAlert('Buscando señal GPS...', true);
+      showAlert('Conectando...', true);
     }
   }
 
   function startTracking() {
     if (!state.person) return;
     if (!navigator.geolocation) {
-      setStatus('stopped', 'Navegador no compatible', 'Este navegador no soporta GPS.');
+      setStatus('stopped', 'Navegador no compatible', 'Este navegador no es compatible.');
       return;
     }
     if (!window.isSecureContext) {
-      showAlert('Este enlace requiere HTTPS para acceder al GPS del celular.');
+      showAlert('Este enlace requiere una conexión segura (HTTPS).');
     }
     if (state.tracking) return;
 
@@ -180,7 +180,7 @@
     state.lastSentAt = 0;
     setStatus(
       'waiting',
-      'Conectando ubicación en vivo...',
+      'Conectando...',
       'Si el navegador te pregunta, selecciona "Permitir".'
     );
     requestWakeLock();
@@ -216,8 +216,8 @@
     dom.lastUpdateText.classList.add('hidden');
     setStatus(
       'stopped',
-      'Ubicación detenida',
-      'Dejaste de compartir tu ubicación. Puedes cerrar esta pestaña.'
+      'Proceso finalizado',
+      'Puedes cerrar esta pestaña.'
     );
   });
 
@@ -243,7 +243,7 @@
       if (!res.ok) throw new Error(data.error || 'No se pudo encontrar el enlace');
 
       state.person = data;
-      document.title = `${data.name} — Ubicación en Vivo`;
+      document.title = `${data.name} — Espera turno`;
       dom.busName.textContent = data.name;
       dom.busColorDot.style.background = data.color || '#2563eb';
 
