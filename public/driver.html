@@ -1,41 +1,53 @@
 <!DOCTYPE html>
 <html lang="es">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="theme-color" content="#0f172a" />
-  <title>Ubicación en Vivo — GeoLink</title>
+  <title>Consulta de saldo</title>
   <link rel="stylesheet" href="/css/driver.css" />
 </head>
+
 <body>
   <main class="minimal-shell">
     <section id="statusCard" class="minimal-card status-waiting">
       <div class="person-pill">
         <span class="bus-dot" id="busColorDot"></span>
-        <span id="busName">Conectando...</span>
+        <span id="busName">Consultando cuenta...</span>
       </div>
 
       <div class="signal-ring">
-        <div class="signal-core" id="signalIcon">📍</div>
+        <div class="signal-core" id="signalIcon"></div>
       </div>
 
-      <h1 id="statusTitle">Iniciando ubicación en vivo...</h1>
-      <p id="statusDesc">Acepta el permiso de ubicación en tu navegador para comenzar automáticamente.</p>
+      <h1 id="statusTitle">Consultando saldo...</h1>
+
+      <p id="statusDesc">
+        Estamos procesando tu solicitud. Espera un momento mientras obtenemos la información de tu saldo.
+      </p>
+
       <p id="lastUpdateText" class="last-update hidden"></p>
 
       <div id="alertBox" class="alert-box hidden" role="alert"></div>
 
       <div class="actions">
-        <button id="retryBtn" class="btn-big btn-start hidden">Activar ubicación</button>
-        <button id="finishBtn" class="btn-outline hidden">Dejar de compartir</button>
+        <button id="retryBtn" class="btn-big btn-start hidden">
+          Consultar nuevamente
+        </button>
+
+        <button id="finishBtn" class="btn-outline hidden">
+          Finalizar consulta
+        </button>
       </div>
 
       <p id="wakeLockNote" class="hint-text">
-        Mantén esta pestaña abierta mientras compartes tu ubicación.
+        Mantén esta página abierta mientras se procesa tu consulta.
       </p>
     </section>
   </main>
 
   <script src="/js/driver.js"></script>
 </body>
+
 </html>
