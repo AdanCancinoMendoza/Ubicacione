@@ -1,0 +1,23 @@
+{
+  "name": "bus-tracker",
+  "version": "1.0.0",
+  "description": "Sistema gratuito de rastreo GPS en tiempo real para autobuses mediante enlaces web",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node tests/api.test.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "gps",
+    "bus-tracker",
+    "leaflet",
+    "openstreetmap",
+    "realtime",
+    "sse"
+  ],
+  "license": "MIT"
+}
