@@ -39,7 +39,11 @@
     followingBusId: null,
     showTrails: true,
     user: null,
+    mode: 'server',
+    storageType: 'file',
+    persistentStorage: true,
     eventSource: null,
+    pollTimer: null,
     simulators: new Map(),
     hasAutoFitted: false,
     lastActivityData: null,
@@ -62,6 +66,7 @@
     filterTabs: document.querySelectorAll('.filter-tab'),
     busList: document.getElementById('busList'),
     httpsNotice: document.getElementById('httpsNotice'),
+    storageNotice: document.getElementById('storageNotice'),
     currentUserLabel: document.getElementById('currentUserLabel'),
     logoutBtn: document.getElementById('logoutBtn'),
     fitAllBtn: document.getElementById('fitAllBtn'),
@@ -226,10 +231,7 @@
   }
 
   function requireLoginUI() {
-    if (state.eventSource) {
-      state.eventSource.close();
-      state.eventSource = null;
-    }
+    stopRealtimeUpdates();
     state.user = null;
     dom.logoutBtn.classList.add('hidden');
     dom.currentUserLabel.textContent = 'Sesión: desconectado';
@@ -579,28 +581,38 @@
         .join('');
     }
 
-    // 4. Server 24/7 uptime & Keep-Alive cards
+    // 4. Server 24/7 uptime & Storage cards
     const ka = data.server.keepAlive || {};
     const userSess = data.currentUser || {};
+    const isServerless = data.server.mode === 'serverless';
+    const storageLabel =
+      data.server.storageType === 'upstash'
+        ? 'Upstash Redis'
+        : isServerless
+          ? 'Temporal (/tmp)'
+          : 'JSON Local';
+
     dom.serverStatusCards.innerHTML = `
       <div class="activity-card">
-        <div class="activity-card-title">🟢 Servidor Encendido</div>
-        <div class="activity-card-big">${formatDuration(data.server.uptimeMs)}</div>
-        <div class="activity-card-sub">Desde ${formatDateTime(data.server.startedAt)}</div>
+        <div class="activity-card-title">🟢 Disponibilidad 24/7</div>
+        <div class="activity-card-big">${isServerless ? 'Vercel 24/7' : formatDuration(data.server.uptimeMs)}</div>
+        <div class="activity-card-sub">${isServerless ? 'Sin suspensión automática' : 'Desde ' + formatDateTime(data.server.startedAt)}</div>
       </div>
       <div class="activity-card">
-        <div class="activity-card-title">⚡ Auto Keep-Alive</div>
-        <div class="activity-card-big">${ka.enabled ? 'Activo' : 'Esperando Render'}</div>
+        <div class="activity-card-title">💾 Base de Datos</div>
+        <div class="activity-card-big">${storageLabel}</div>
+        <div class="activity-card-sub">${data.server.persistentStorage ? 'Guardado permanente activo' : 'Conecta Upstash en Vercel Storage'}</div>
+      </div>
+      <div class="activity-card">
+        <div class="activity-card-title">⚡ Modo Tiempo Real</div>
+        <div class="activity-card-big">${isServerless ? 'Live Sync 3s' : 'SSE Directo'}</div>
         <div class="activity-card-sub">${
-          ka.enabled
-            ? `Pings: ${ka.pingCount} · Cada ${Math.round((ka.intervalMs || 600000) / 60000)} min`
-            : 'Se activa solo con RENDER_EXTERNAL_URL'
+          isServerless
+            ? 'Actualización cada 3 segundos'
+            : ka.enabled
+              ? `Keep-Alive: ${ka.pingCount} pings`
+              : 'Endpoint: /api/ping'
         }</div>
-      </div>
-      <div class="activity-card">
-        <div class="activity-card-title">📡 Último Ping Externo</div>
-        <div class="activity-card-big">${ka.lastExternalPingAt ? formatRelativeTime(ka.lastExternalPingAt) : 'Pendiente'}</div>
-        <div class="activity-card-sub">Endpoint: /api/ping</div>
       </div>
       <div class="activity-card">
         <div class="activity-card-title">👤 Tu Sesión Actual</div>
@@ -793,20 +805,69 @@
     dom.shareModal.classList.add('hidden');
   }
 
-  // --- SSE Real-time Stream ---
+  // --- Real-time Sync (SSE for Persistent Server / Smart 3s Polling for Vercel Serverless) ---
 
   function setConnectionStatus(status, text) {
     dom.connectionBadge.className = `conn-badge ${status}`;
     dom.connectionText.textContent = text;
   }
 
-  function connectStream() {
+  function applyBusesSnapshot(buses) {
+    const seenIds = new Set();
+    let anyFirstLocation = false;
+    for (const bus of buses || []) {
+      const prev = state.buses.get(bus.id);
+      if ((!prev || !prev.location) && Boolean(bus.location)) anyFirstLocation = true;
+      state.buses.set(bus.id, bus);
+      seenIds.add(bus.id);
+      syncBusOnMap(bus);
+    }
+    for (const id of Array.from(state.buses.keys())) {
+      if (!seenIds.has(id)) {
+        state.buses.delete(id);
+        removeBusFromMap(id);
+        if (state.followingBusId === id) setFollowing(null);
+      }
+    }
+    renderSidebar();
+    if (!state.hasAutoFitted && (anyFirstLocation || Array.from(state.buses.values()).some((b) => b.location))) {
+      fitAllBuses();
+      state.hasAutoFitted = true;
+    }
+  }
+
+  function stopRealtimeUpdates() {
     if (state.eventSource) {
       state.eventSource.close();
       state.eventSource = null;
     }
-    setConnectionStatus('connecting', 'Conectando');
+    if (state.pollTimer) {
+      clearInterval(state.pollTimer);
+      state.pollTimer = null;
+    }
+  }
 
+  async function pollBusesOnce() {
+    try {
+      const data = await apiFetch('/api/buses');
+      setConnectionStatus('connected', 'En vivo');
+      applyBusesSnapshot(data.buses || []);
+    } catch {
+      if (state.user) setConnectionStatus('disconnected', 'Reconectando...');
+    }
+  }
+
+  function startRealtimeUpdates() {
+    stopRealtimeUpdates();
+
+    if (state.mode === 'serverless') {
+      setConnectionStatus('connecting', 'Sincronizando');
+      pollBusesOnce();
+      state.pollTimer = setInterval(pollBusesOnce, 3000);
+      return;
+    }
+
+    setConnectionStatus('connecting', 'Conectando');
     const es = new EventSource('/api/stream');
     state.eventSource = es;
 
@@ -816,26 +877,7 @@
 
     es.addEventListener('snapshot', (ev) => {
       const data = JSON.parse(ev.data);
-      const seenIds = new Set();
-      for (const bus of data.buses || []) {
-        state.buses.set(bus.id, bus);
-        seenIds.add(bus.id);
-        syncBusOnMap(bus);
-      }
-      for (const id of Array.from(state.buses.keys())) {
-        if (!seenIds.has(id)) {
-          state.buses.delete(id);
-          removeBusFromMap(id);
-        }
-      }
-      renderSidebar();
-      if (!state.hasAutoFitted) {
-        const hasAnyLoc = Array.from(state.buses.values()).some((b) => b.location);
-        if (hasAnyLoc) {
-          fitAllBuses();
-          state.hasAutoFitted = true;
-        }
-      }
+      applyBusesSnapshot(data.buses || []);
     });
 
     es.addEventListener('bus_created', (ev) => {
@@ -875,13 +917,21 @@
     };
   }
 
-  function onAuthenticated(user) {
+  function onAuthenticated(user, meta = {}) {
     state.user = user;
+    if (meta.mode) state.mode = meta.mode;
+    if (meta.storageType) state.storageType = meta.storageType;
+    if (meta.persistentStorage !== undefined) state.persistentStorage = meta.persistentStorage;
+
+    dom.storageNotice.classList.toggle(
+      'hidden',
+      !(state.mode === 'serverless' && !state.persistentStorage)
+    );
     dom.loginModal.classList.add('hidden');
     dom.loginError.classList.add('hidden');
     dom.logoutBtn.classList.remove('hidden');
     dom.currentUserLabel.textContent = `👤 ${user.username} · Inicio ${formatDateTime(user.loginAt)}`;
-    connectStream();
+    startRealtimeUpdates();
   }
 
   // --- Event Listeners ---
@@ -973,7 +1023,7 @@
         return;
       }
       dom.loginForm.reset();
-      onAuthenticated(data.user);
+      onAuthenticated(data.user, data);
       showToast(`Bienvenido, ${data.user.username}`, 'success');
     } catch {
       dom.loginError.textContent = 'No se pudo conectar con el servidor.';
@@ -1009,6 +1059,9 @@
           method: 'PUT',
           body: JSON.stringify(payload),
         });
+        state.buses.set(bus.id, bus);
+        syncBusOnMap(bus);
+        renderSidebar();
         closeBusModal();
         showToast(`${bus.name} actualizado`, 'success');
         if (payload.regenerateToken) openShareModal(bus);
@@ -1017,6 +1070,9 @@
           method: 'POST',
           body: JSON.stringify(payload),
         });
+        state.buses.set(bus.id, bus);
+        syncBusOnMap(bus);
+        renderSidebar();
         closeBusModal();
         showToast(`${bus.name} registrado`, 'success');
         openShareModal(bus);
@@ -1048,6 +1104,9 @@
         if (!confirm(`¿Eliminar "${bus.name}"? El enlace del chofer dejará de funcionar.`)) return;
         try {
           await apiFetch(`/api/buses/${encodeURIComponent(id)}`, { method: 'DELETE' });
+          state.buses.delete(id);
+          removeBusFromMap(id);
+          renderSidebar();
           showToast(`${bus.name} eliminado`, 'success');
         } catch (err) {
           showToast(err.message, 'error');
@@ -1106,7 +1165,7 @@
       const res = await fetch('/api/auth/me', { credentials: 'same-origin' });
       const auth = await res.json();
       if (auth.authenticated && auth.user) {
-        onAuthenticated(auth.user);
+        onAuthenticated(auth.user, auth);
       } else {
         requireLoginUI();
       }

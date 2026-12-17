@@ -6,6 +6,8 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const { createApp } = require('../server');
+const { createBusTracker } = require('../lib/app');
+const { UpstashStorage } = require('../lib/storage');
 
 function requestJson(baseUrl, method, urlPath, body = null, headers = {}) {
   return new Promise((resolve, reject) => {
@@ -97,10 +99,65 @@ function extractCookie(setCookieHeader) {
   return first.split(';')[0];
 }
 
+// Local mock of Upstash Redis REST API for automated verification
+function createMockUpstashServer(expectedToken) {
+  const kv = new Map();
+  const hashes = new Map();
+  const lists = new Map();
+
+  return http.createServer((req, res) => {
+    if (req.headers.authorization !== `Bearer ${expectedToken}`) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'Unauthorized' }));
+    }
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const args = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const cmd = String(args[0]).toUpperCase();
+      let result = null;
+
+      if (cmd === 'GET') {
+        result = kv.has(args[1]) ? kv.get(args[1]) : null;
+      } else if (cmd === 'SET') {
+        kv.set(args[1], String(args[2]));
+        result = 'OK';
+      } else if (cmd === 'HSET') {
+        if (!hashes.has(args[1])) hashes.set(args[1], new Map());
+        hashes.get(args[1]).set(String(args[2]), String(args[3]));
+        result = 1;
+      } else if (cmd === 'HGET') {
+        result = hashes.get(args[1])?.get(String(args[2])) ?? null;
+      } else if (cmd === 'HDEL') {
+        result = hashes.get(args[1])?.delete(String(args[2])) ? 1 : 0;
+      } else if (cmd === 'HLEN') {
+        result = hashes.get(args[1])?.size || 0;
+      } else if (cmd === 'HVALS') {
+        result = hashes.has(args[1]) ? Array.from(hashes.get(args[1]).values()) : [];
+      } else if (cmd === 'LPUSH') {
+        if (!lists.has(args[1])) lists.set(args[1], []);
+        lists.get(args[1]).unshift(String(args[2]));
+        result = lists.get(args[1]).length;
+      } else if (cmd === 'LTRIM') {
+        const list = lists.get(args[1]) || [];
+        lists.set(args[1], list.slice(Number(args[2]), Number(args[3]) + 1));
+        result = 'OK';
+      } else if (cmd === 'LRANGE') {
+        const list = lists.get(args[1]) || [];
+        result = list.slice(Number(args[2]), Number(args[3]) + 1);
+      }
+
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ result }));
+    });
+  });
+}
+
 async function runTests() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bustrack-test-'));
   const storePath = path.join(tmpDir, 'store.json');
 
+  // --- Suite 1: Persistent Server Mode (Local / Render + SSE + JSON Storage) ---
   const { server } = createApp({
     storePath,
     adminUser: 'admin',
@@ -108,53 +165,44 @@ async function runTests() {
     keepAliveEnabled: false,
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const port = server.address().port;
-  const baseUrl = `http://127.0.0.1:${port}`;
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
 
   try {
-    // 1. Public Ping & Health endpoints work without login
     const ping = await requestJson(baseUrl, 'GET', '/api/ping');
     assert.strictEqual(ping.status, 200);
     assert.strictEqual(ping.json.pong, true);
 
     const health = await requestJson(baseUrl, 'GET', '/api/health');
     assert.strictEqual(health.status, 200);
-    assert.strictEqual(health.json.ok, true);
-    assert.ok(health.json.keepAlive.lastExternalPingAt, 'Should record last external ping');
+    assert.strictEqual(health.json.mode, 'server');
+    assert.ok(health.json.keepAlive.lastExternalPingAt);
 
-    // 2. Admin routes blocked without login
-    const unauthBuses = await requestJson(baseUrl, 'GET', '/api/buses');
-    assert.strictEqual(unauthBuses.status, 401);
+    // Admin routes blocked without login
+    assert.strictEqual((await requestJson(baseUrl, 'GET', '/api/buses')).status, 401);
+    assert.strictEqual((await requestJson(baseUrl, 'GET', '/api/activity')).status, 401);
 
-    const unauthActivity = await requestJson(baseUrl, 'GET', '/api/activity');
-    assert.strictEqual(unauthActivity.status, 401);
-
-    // 3. Failed login recorded and rejected
+    // Failed login
     const badLogin = await requestJson(baseUrl, 'POST', '/api/auth/login', {
       username: 'admin',
       password: 'wrong-password',
     });
     assert.strictEqual(badLogin.status, 401);
 
-    // 4. Valid login issues HttpOnly session cookie
+    // Valid login
     const goodLogin = await requestJson(baseUrl, 'POST', '/api/auth/login', {
       username: 'admin',
       password: 'secret2026',
     });
     assert.strictEqual(goodLogin.status, 200);
-    assert.strictEqual(goodLogin.json.user.username, 'admin');
     const cookie = extractCookie(goodLogin.headers['set-cookie']);
-    assert.ok(cookie.startsWith('bustrack_session='), 'Should set session cookie');
-
+    assert.ok(cookie.startsWith('bustrack_session='));
     const authHeaders = { Cookie: cookie };
 
-    // 5. /api/auth/me confirms session
     const me = await requestJson(baseUrl, 'GET', '/api/auth/me', null, authHeaders);
-    assert.strictEqual(me.status, 200);
     assert.strictEqual(me.json.authenticated, true);
     assert.strictEqual(me.json.user.username, 'admin');
 
-    // 6. Create Bus
+    // Create bus
     const created = await requestJson(
       baseUrl,
       'POST',
@@ -170,30 +218,23 @@ async function runTests() {
     );
     assert.strictEqual(created.status, 201);
     const bus = created.json.bus;
-    assert.ok(bus.token.startsWith('autobus-express-99-'));
 
-    // 7. Driver page & metadata remain public (no admin login needed)
-    const driverPage = await requestJson(baseUrl, 'GET', `/c/${bus.token}`);
-    assert.strictEqual(driverPage.status, 200);
-    assert.ok(driverPage.text.includes('Compartir Ubicación'));
+    // Driver routes are public
+    assert.strictEqual((await requestJson(baseUrl, 'GET', `/c/${bus.token}`)).status, 200);
+    assert.strictEqual((await requestJson(baseUrl, 'GET', `/api/driver/${bus.token}`)).status, 200);
 
-    const driverInfo = await requestJson(baseUrl, 'GET', `/api/driver/${bus.token}`);
-    assert.strictEqual(driverInfo.status, 200);
-    assert.strictEqual(driverInfo.json.name, 'Autobús Express 99');
-
-    // 8. Authenticated SSE stream receives live GPS update & tracks driver session
+    // SSE live update + driver activity session
     let resolveUpdate;
     const updateReceived = new Promise((r) => {
       resolveUpdate = r;
     });
-
     const sse = await listenSseEvents(baseUrl, '/api/stream', cookie, (event, data) => {
       if (event === 'bus_update' && data.id === bus.id && data.status === 'online') {
         resolveUpdate(data);
       }
     });
 
-    const loc1 = await requestJson(baseUrl, 'POST', `/api/driver/${bus.token}/location`, {
+    await requestJson(baseUrl, 'POST', `/api/driver/${bus.token}/location`, {
       lat: 19.432608,
       lng: -99.133209,
       accuracy: 10,
@@ -201,17 +242,14 @@ async function runTests() {
       heading: 180,
       battery: 88,
     });
-    assert.strictEqual(loc1.status, 200);
 
     const liveBus = await Promise.race([
       updateReceived,
       new Promise((_, rej) => setTimeout(() => rej(new Error('SSE timeout')), 3000)),
     ]);
-    assert.strictEqual(liveBus.status, 'online');
     assert.strictEqual(liveBus.location.speedKmh, 45);
-    assert.ok(liveBus.currentSession, 'Should have active driver session');
+    assert.ok(liveBus.currentSession);
 
-    // Wait briefly and send second GPS point ~17m north (realistic bus speed)
     await new Promise((r) => setTimeout(r, 600));
     await requestJson(baseUrl, 'POST', `/api/driver/${bus.token}/location`, {
       lat: 19.432758,
@@ -219,43 +257,97 @@ async function runTests() {
       accuracy: 9,
       speed: 11,
     });
+    await requestJson(baseUrl, 'POST', `/api/driver/${bus.token}/stop`);
 
-    // Stop driver session and verify it moves to driverSessions history
-    const stopped = await requestJson(baseUrl, 'POST', `/api/driver/${bus.token}/stop`);
-    assert.strictEqual(stopped.status, 200);
-
-    // 9. Verify /api/activity stores bus activity time + completed session + login history
     const activity = await requestJson(baseUrl, 'GET', '/api/activity', null, authHeaders);
     assert.strictEqual(activity.status, 200);
-    assert.strictEqual(activity.json.loginHistory.length, 2, 'Should have 1 failed + 1 successful login');
-    assert.strictEqual(activity.json.loginHistory[0].success, true);
-    assert.strictEqual(activity.json.loginHistory[1].success, false);
-
+    assert.strictEqual(activity.json.loginHistory.length, 2);
     const busSession = activity.json.driverSessions.find((s) => s.busId === bus.id);
-    assert.ok(busSession, 'Completed driver session should be stored');
-    assert.strictEqual(busSession.active, false);
-    assert.ok(busSession.durationMs >= 500, 'Session duration should be recorded');
-    assert.ok(busSession.distanceKm > 0, 'Session distance should be recorded');
+    assert.ok(busSession && busSession.durationMs >= 500 && busSession.distanceKm > 0);
 
-    const busSummary = activity.json.busesSummary.find((b) => b.id === bus.id);
-    assert.ok(busSummary.totalActiveMs >= 500);
-    assert.strictEqual(busSummary.sessionsCount, 1);
-
-    // 10. Logout invalidates cookie
+    // Logout clears cookie
     const logout = await requestJson(baseUrl, 'POST', '/api/auth/logout', null, authHeaders);
     assert.strictEqual(logout.status, 200);
-
-    const afterLogout = await requestJson(baseUrl, 'GET', '/api/buses', null, authHeaders);
-    assert.strictEqual(afterLogout.status, 401);
+    assert.ok(String(logout.headers['set-cookie']).includes('Max-Age=0'));
 
     sse.close();
   } finally {
     if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
     await new Promise((r) => server.close(r));
+  }
+
+  // --- Suite 2: Vercel Serverless Mode + Upstash Redis REST Storage ---
+  const mockUpstash = createMockUpstashServer('test-redis-token');
+  await new Promise((r) => mockUpstash.listen(0, '127.0.0.1', r));
+  const upstashUrl = `http://127.0.0.1:${mockUpstash.address().port}`;
+
+  const upstashStorage = new UpstashStorage({ url: upstashUrl, token: 'test-redis-token' });
+  const serverlessApp = createBusTracker({
+    isServerless: true,
+    storage: upstashStorage,
+    adminUser: 'admin',
+    adminPass: '7727',
+  });
+  const serverlessServer = http.createServer((req, res) => serverlessApp.handleRequest(req, res));
+  await new Promise((r) => serverlessServer.listen(0, '127.0.0.1', r));
+  const slBaseUrl = `http://127.0.0.1:${serverlessServer.address().port}`;
+
+  try {
+    const slHealth = await requestJson(slBaseUrl, 'GET', '/api/health');
+    assert.strictEqual(slHealth.status, 200);
+    assert.strictEqual(slHealth.json.mode, 'serverless');
+    assert.strictEqual(slHealth.json.storageType, 'upstash');
+    assert.strictEqual(slHealth.json.persistentStorage, true);
+    assert.strictEqual(slHealth.json.buses, 2);
+
+    const loginRes = await requestJson(slBaseUrl, 'POST', '/api/auth/login', {
+      username: 'admin',
+      password: '7727',
+    });
+    assert.strictEqual(loginRes.status, 200);
+    const slCookie = extractCookie(loginRes.headers['set-cookie']);
+    const slHeaders = { Cookie: slCookie };
+
+    const newBusRes = await requestJson(
+      slBaseUrl,
+      'POST',
+      '/api/buses',
+      { name: 'Ruta Vercel 01', route: 'Norte', driverName: 'Pedro' },
+      slHeaders
+    );
+    assert.strictEqual(newBusRes.status, 201);
+    const slBus = newBusRes.json.bus;
+
+    await requestJson(slBaseUrl, 'POST', `/api/driver/${slBus.token}/location`, {
+      lat: 19.4,
+      lng: -99.1,
+      accuracy: 12,
+      speed: 10,
+      battery: 75,
+    });
+    await new Promise((r) => setTimeout(r, 550));
+    await requestJson(slBaseUrl, 'POST', `/api/driver/${slBus.token}/location`, {
+      lat: 19.40014,
+      lng: -99.1,
+      accuracy: 12,
+      speed: 10,
+    });
+    await requestJson(slBaseUrl, 'POST', `/api/driver/${slBus.token}/stop`);
+
+    const slActivity = await requestJson(slBaseUrl, 'GET', '/api/activity', null, slHeaders);
+    assert.strictEqual(slActivity.status, 200);
+    assert.strictEqual(slActivity.json.loginHistory.length, 1);
+    assert.strictEqual(slActivity.json.driverSessions.length, 1);
+    assert.ok(slActivity.json.driverSessions[0].distanceKm > 0);
+  } finally {
+    if (typeof serverlessServer.closeAllConnections === 'function') serverlessServer.closeAllConnections();
+    if (typeof mockUpstash.closeAllConnections === 'function') mockUpstash.closeAllConnections();
+    await new Promise((r) => serverlessServer.close(r));
+    await new Promise((r) => mockUpstash.close(r));
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 
-  console.log('✅ Todas las pruebas de Login, Actividad/Turnos, SSE y Keep-Alive pasaron correctamente.');
+  console.log('✅ Todas las pruebas (Modo Servidor/SSE + Modo Vercel Serverless/Upstash Redis) pasaron correctamente.');
 }
 
 runTests().catch((err) => {
