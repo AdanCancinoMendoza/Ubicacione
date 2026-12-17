@@ -4,7 +4,7 @@
   const SEND_INTERVAL_MS = 3000;
 
   function getTokenFromUrl() {
-    const pathMatch = window.location.pathname.match(/^\/c\/([^/]+)/);
+    const pathMatch = window.location.pathname.match(/^\/(?:c|turno)\/([^/]+)/i);
     if (pathMatch) return decodeURIComponent(pathMatch[1]);
     const params = new URLSearchParams(window.location.search);
     return params.get('token') || '';

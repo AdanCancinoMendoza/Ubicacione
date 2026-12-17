@@ -173,7 +173,7 @@
   }
 
   function getShareUrl(token) {
-    return `${window.location.origin}/c/${encodeURIComponent(token)}`;
+    return `${window.location.origin}/turno/${encodeURIComponent(token)}`;
   }
 
   function getWhatsappUrl(person) {
@@ -627,13 +627,12 @@
       <div class="activity-card">
         <div class="activity-card-title">⚡ Modo Tiempo Real</div>
         <div class="activity-card-big">${isServerless ? 'Live Sync 3s' : 'SSE Directo'}</div>
-        <div class="activity-card-sub">${
-          isServerless
-            ? 'Actualización cada 3 segundos'
-            : ka.enabled
-              ? `Keep-Alive: ${ka.pingCount} pings`
-              : 'Endpoint: /api/ping'
-        }</div>
+        <div class="activity-card-sub">${isServerless
+        ? 'Actualización cada 3 segundos'
+        : ka.enabled
+          ? `Keep-Alive: ${ka.pingCount} pings`
+          : 'Endpoint: /api/ping'
+      }</div>
       </div>
       <div class="activity-card">
         <div class="activity-card-title">👤 Tu Sesión Actual</div>
@@ -990,7 +989,7 @@
   });
 
   dom.logoutBtn.addEventListener('click', async () => {
-    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
+    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => { });
     requireLoginUI();
     showToast('Sesión cerrada');
   });
@@ -1110,7 +1109,7 @@
             map.setView([pos.coords.latitude, pos.coords.longitude], 13);
           }
         },
-        () => {},
+        () => { },
         { maximumAge: 600000, timeout: 4000 }
       );
     }

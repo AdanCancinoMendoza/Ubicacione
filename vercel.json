@@ -9,6 +9,14 @@
       "destination": "/api/index.js"
     },
     {
+      "source": "/turno/:token",
+      "destination": "/driver.html"
+    },
+    {
+      "source": "/turno/:token",
+      "destination": "/driver.html"
+    },
+    {
       "source": "/c/:token",
       "destination": "/driver.html"
     }
