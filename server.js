@@ -19,7 +19,7 @@ if (require.main === module) {
   const { server, store } = createApp();
   server.listen(PORT, HOST, () => {
     const adminUser = (process.env.ADMIN_USER || 'admin').trim();
-    console.log(`\n🚌 BusTrack — Panel de Rastreo de Autobuses activo!`);
+    console.log(`\n📍 GeoLink — Panel de Ubicación en Vivo activo!`);
     console.log(`   Panel Administrador : http://localhost:${PORT}`);
     console.log(`   Usuario por defecto : ${adminUser} (cambia ADMIN_USER / ADMIN_PASS en producción)`);
     console.log(`   Almacenamiento      : ${store.type === 'upstash' ? 'Upstash Redis (permanente)' : 'Archivo local JSON'}`);

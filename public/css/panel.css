@@ -489,6 +489,33 @@ body {
   height: 100%;
 }
 
+/* Dark mode filter over free OpenStreetMap tiles (zero API keys needed) */
+#map.map-dark-tiles .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%);
+}
+
+.empty-guide {
+  text-align: left;
+  background: var(--surface);
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  padding: 16px;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  line-height: 1.55;
+}
+
+.empty-guide strong {
+  color: var(--text);
+}
+
+.empty-guide ol {
+  margin: 8px 0 0 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
 .map-toolbar {
   position: absolute;
   top: 14px;

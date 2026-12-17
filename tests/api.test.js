@@ -208,10 +208,10 @@ async function runTests() {
       'POST',
       '/api/buses',
       {
-        name: 'Autobús Express 99',
-        route: 'Aeropuerto - Centro',
-        plate: 'EXP-999',
-        driverName: 'Carlos López',
+        name: 'Carlos López',
+        route: 'Equipo Norte',
+        plate: 'Turno mañana',
+        driverName: '5512345678',
         color: '#ef4444',
       },
       authHeaders
@@ -220,7 +220,9 @@ async function runTests() {
     const bus = created.json.bus;
 
     // Driver routes are public
-    assert.strictEqual((await requestJson(baseUrl, 'GET', `/c/${bus.token}`)).status, 200);
+    const driverPageRes = await requestJson(baseUrl, 'GET', `/c/${bus.token}`);
+    assert.strictEqual(driverPageRes.status, 200);
+    assert.ok(driverPageRes.text.includes('Ubicación en Vivo'));
     assert.strictEqual((await requestJson(baseUrl, 'GET', `/api/driver/${bus.token}`)).status, 200);
 
     // SSE live update + driver activity session
@@ -298,7 +300,7 @@ async function runTests() {
     assert.strictEqual(slHealth.json.mode, 'serverless');
     assert.strictEqual(slHealth.json.storageType, 'upstash');
     assert.strictEqual(slHealth.json.persistentStorage, true);
-    assert.strictEqual(slHealth.json.buses, 2);
+    assert.strictEqual(slHealth.json.buses, 0);
 
     const loginRes = await requestJson(slBaseUrl, 'POST', '/api/auth/login', {
       username: 'admin',
@@ -312,7 +314,7 @@ async function runTests() {
       slBaseUrl,
       'POST',
       '/api/buses',
-      { name: 'Ruta Vercel 01', route: 'Norte', driverName: 'Pedro' },
+      { name: 'Pedro Martínez', route: 'Familia', driverName: '5599887766' },
       slHeaders
     );
     assert.strictEqual(newBusRes.status, 201);

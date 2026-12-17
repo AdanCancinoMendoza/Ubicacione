@@ -4,84 +4,38 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="theme-color" content="#0f172a" />
-  <title>Compartir Ubicación — BusTrack</title>
-  <link
-    rel="stylesheet"
-    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
-    crossorigin=""
-  />
+  <title>Ubicación en Vivo — GeoLink</title>
   <link rel="stylesheet" href="/css/driver.css" />
 </head>
 <body>
-  <main class="driver-app">
-    <!-- Header -->
-    <header class="driver-header">
-      <div class="bus-badge" id="busBadge">
+  <main class="minimal-shell">
+    <section id="statusCard" class="minimal-card status-waiting">
+      <div class="person-pill">
         <span class="bus-dot" id="busColorDot"></span>
-        <div>
-          <h1 id="busName">Cargando unidad...</h1>
-          <p id="busMeta" class="bus-meta">Conectando con el panel</p>
-        </div>
+        <span id="busName">Conectando...</span>
       </div>
-    </header>
 
-    <!-- Error / Insecure context alerts -->
-    <div id="alertBox" class="alert-box hidden" role="alert"></div>
-
-    <!-- Main Status Card -->
-    <section id="statusCard" class="status-card status-waiting">
       <div class="signal-ring">
-        <div class="signal-core" id="signalIcon">📡</div>
+        <div class="signal-core" id="signalIcon">📍</div>
       </div>
-      <h2 id="statusTitle">Iniciando GPS...</h2>
-      <p id="statusDesc">Acepta el permiso de ubicación en tu navegador para empezar.</p>
 
-      <div class="primary-action-wrap">
-        <button id="toggleBtn" class="btn-big btn-start">Activar Ubicación</button>
-        <button id="finishBtn" class="btn-outline hidden">Finalizar ruta</button>
+      <h1 id="statusTitle">Iniciando ubicación en vivo...</h1>
+      <p id="statusDesc">Acepta el permiso de ubicación en tu navegador para comenzar automáticamente.</p>
+      <p id="lastUpdateText" class="last-update hidden"></p>
+
+      <div id="alertBox" class="alert-box hidden" role="alert"></div>
+
+      <div class="actions">
+        <button id="retryBtn" class="btn-big btn-start hidden">Activar ubicación</button>
+        <button id="finishBtn" class="btn-outline hidden">Dejar de compartir</button>
       </div>
+
+      <p id="wakeLockNote" class="hint-text">
+        Mantén esta pestaña abierta mientras compartes tu ubicación.
+      </p>
     </section>
-
-    <!-- Live Metrics -->
-    <section class="metrics-grid" aria-label="Datos GPS">
-      <div class="metric-box">
-        <span class="metric-label">Velocidad</span>
-        <strong id="metricSpeed">-- km/h</strong>
-      </div>
-      <div class="metric-box">
-        <span class="metric-label">Precisión</span>
-        <strong id="metricAccuracy">-- m</strong>
-      </div>
-      <div class="metric-box">
-        <span class="metric-label">Último envío</span>
-        <strong id="metricLastSent">--:--:--</strong>
-      </div>
-      <div class="metric-box">
-        <span class="metric-label">Envíos OK</span>
-        <strong id="metricCount">0</strong>
-      </div>
-    </section>
-
-    <!-- Mini Map -->
-    <section class="mini-map-card">
-      <div class="mini-map-header">
-        <span>Tu ubicación actual</span>
-        <span id="coordsText" class="coords-text">Esperando señal...</span>
-      </div>
-      <div id="driverMap"></div>
-    </section>
-
-    <footer class="driver-footer">
-      <p id="wakeLockNote">Mantén esta pestaña abierta durante el recorrido para enviar tu ubicación en tiempo real.</p>
-    </footer>
   </main>
 
-  <script
-    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
-    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
-    crossorigin=""
-  ></script>
   <script src="/js/driver.js"></script>
 </body>
 </html>

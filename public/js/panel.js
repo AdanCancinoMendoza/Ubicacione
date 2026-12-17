@@ -12,19 +12,31 @@
     '#f97316',
   ];
 
-  // Free Tile Layers (no API key required)
+  // 100% Free Tile Layers — NO API KEY REQUIRED
   const TILE_LAYERS = {
-    voyager: {
-      url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-      attribution: '&copy; OpenStreetMap &copy; CARTO',
-    },
     osm: {
       url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
       attribution: '&copy; OpenStreetMap contributors',
+      maxZoom: 19,
+      darkFilter: false,
     },
     dark: {
-      url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-      attribution: '&copy; OpenStreetMap &copy; CARTO',
+      url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+      attribution: '&copy; OpenStreetMap contributors',
+      maxZoom: 19,
+      darkFilter: true,
+    },
+    satellite: {
+      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      attribution: 'Tiles &copy; Esri &mdash; World Imagery',
+      maxZoom: 19,
+      darkFilter: false,
+    },
+    topo: {
+      url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
+      attribution: '&copy; OpenStreetMap &copy; OpenTopoMap',
+      maxZoom: 17,
+      darkFilter: false,
     },
   };
 
@@ -44,7 +56,6 @@
     persistentStorage: true,
     eventSource: null,
     pollTimer: null,
-    simulators: new Map(),
     hasAutoFitted: false,
     lastActivityData: null,
   };
@@ -72,10 +83,11 @@
     fitAllBtn: document.getElementById('fitAllBtn'),
     toggleTrailsBtn: document.getElementById('toggleTrailsBtn'),
     mapStyleSelect: document.getElementById('mapStyleSelect'),
+    mapEl: document.getElementById('map'),
     followBanner: document.getElementById('followBanner'),
     followBusName: document.getElementById('followBusName'),
     stopFollowBtn: document.getElementById('stopFollowBtn'),
-    // Bus Modal
+    // Person Modal
     busModal: document.getElementById('busModal'),
     modalTitle: document.getElementById('modalTitle'),
     closeModalBtn: document.getElementById('closeModalBtn'),
@@ -130,17 +142,19 @@
 
   let activeTileLayer = null;
   function setMapStyle(styleKey) {
-    const cfg = TILE_LAYERS[styleKey] || TILE_LAYERS.voyager;
+    const key = TILE_LAYERS[styleKey] ? styleKey : 'osm';
+    const cfg = TILE_LAYERS[key];
     if (activeTileLayer) map.removeLayer(activeTileLayer);
+    dom.mapEl.classList.toggle('map-dark-tiles', Boolean(cfg.darkFilter));
     activeTileLayer = L.tileLayer(cfg.url, {
       attribution: cfg.attribution,
-      maxZoom: 19,
+      maxZoom: cfg.maxZoom || 19,
     }).addTo(map);
-    localStorage.setItem('bustrack_map_style', styleKey);
+    dom.mapStyleSelect.value = key;
+    localStorage.setItem('geolink_map_style', key);
   }
 
-  const savedStyle = localStorage.getItem('bustrack_map_style') || 'voyager';
-  dom.mapStyleSelect.value = savedStyle;
+  const savedStyle = localStorage.getItem('geolink_map_style') || 'osm';
   setMapStyle(savedStyle);
 
   map.on('dragstart', () => {
@@ -158,13 +172,17 @@
       .replace(/'/g, '&#39;');
   }
 
-  function getDriverUrl(token) {
+  function getShareUrl(token) {
     return `${window.location.origin}/c/${encodeURIComponent(token)}`;
   }
 
-  function getWhatsappUrl(bus) {
-    const url = getDriverUrl(bus.token);
-    const text = `Hola${bus.driverName ? ' ' + bus.driverName : ''}, abre este enlace para compartir la ubicación en vivo de ${bus.name}: ${url}`;
+  function getWhatsappUrl(person) {
+    const url = getShareUrl(person.token);
+    const text = `Hola ${person.name}, abre este enlace para compartir tu ubicación en vivo: ${url}`;
+    const digits = String(person.driverName || '').replace(/\D+/g, '');
+    if (digits.length >= 10) {
+      return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
+    }
     return `https://wa.me/?text=${encodeURIComponent(text)}`;
   }
 
@@ -202,7 +220,7 @@
   }
 
   function statusLabel(status) {
-    if (status === 'online') return 'En ruta';
+    if (status === 'online') return 'En línea';
     if (status === 'idle') return 'En espera';
     return 'Sin señal';
   }
@@ -260,24 +278,23 @@
 
   // --- Map Markers & Trails ---
 
-  function createBusIcon(bus) {
-    const isOnline = bus.status === 'online';
-    const isOffline = bus.status === 'offline';
+  function createPersonIcon(person) {
+    const isOnline = person.status === 'online';
+    const isOffline = person.status === 'offline';
     const pulseHtml = isOnline
-      ? `<div class="bus-pulse" style="background:${escapeHtml(bus.color)}"></div>`
+      ? `<div class="bus-pulse" style="background:${escapeHtml(person.color)}"></div>`
       : '';
 
     const html = `
       <div class="bus-marker">
-        <div class="bus-pin ${isOffline ? 'offline' : ''}" style="background:${escapeHtml(bus.color)}">
+        <div class="bus-pin ${isOffline ? 'offline' : ''}" style="background:${escapeHtml(person.color)}">
           ${pulseHtml}
           <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M8 6v6"/><path d="M15 6v6"/><path d="M2 12h19.6"/>
-            <path d="M18 18h3s.5-1.7.8-2.8c.1-.4.2-.8.2-1.2 0-.4-.1-.8-.2-1.2l-1.4-5C20.1 6.8 19.1 6 18 6H4a2 2 0 0 0-2 2v10h3"/>
-            <circle cx="7" cy="18" r="2"/><path d="M9 18h5"/><circle cx="16" cy="18" r="2"/>
+            <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
+            <circle cx="12" cy="7" r="4" />
           </svg>
         </div>
-        <div class="bus-label-tag">${escapeHtml(bus.name)}</div>
+        <div class="bus-label-tag">${escapeHtml(person.name)}</div>
       </div>
     `;
 
@@ -290,21 +307,21 @@
     });
   }
 
-  function buildPopupHtml(bus) {
-    const loc = bus.location;
+  function buildPopupHtml(person) {
+    const loc = person.location;
     const speed = loc && loc.speedKmh !== null && loc.speedKmh !== undefined ? `${loc.speedKmh} km/h` : '--';
     const acc = loc && loc.accuracy !== null ? `±${loc.accuracy} m` : '--';
-    const bat = bus.battery !== null && bus.battery !== undefined ? `${bus.battery}%` : '--';
-    const activeToday = formatDuration(bus.todayActiveMs || 0);
+    const bat = person.battery !== null && person.battery !== undefined ? `${person.battery}%` : '--';
+    const activeToday = formatDuration(person.todayActiveMs || 0);
     const gmapsUrl = loc ? `https://www.google.com/maps?q=${loc.lat},${loc.lng}` : '#';
 
     return `
-      <div class="popup-box" data-bus-popup="${escapeHtml(bus.id)}">
+      <div class="popup-box" data-bus-popup="${escapeHtml(person.id)}">
         <div class="popup-title">
-          <span>${escapeHtml(bus.name)}</span>
-          <span class="status-pill ${bus.status}">${statusLabel(bus.status)}</span>
+          <span>${escapeHtml(person.name)}</span>
+          <span class="status-pill ${person.status}">${statusLabel(person.status)}</span>
         </div>
-        ${bus.route ? `<div style="color:#94a3b8;font-size:0.78rem">${escapeHtml(bus.route)}</div>` : ''}
+        ${person.route ? `<div style="color:#94a3b8;font-size:0.78rem">${escapeHtml(person.route)}</div>` : ''}
         <div class="popup-grid">
           <div class="popup-kv"><small>Velocidad</small><strong>${speed}</strong></div>
           <div class="popup-kv"><small>Activo hoy</small><strong>${activeToday}</strong></div>
@@ -312,86 +329,86 @@
           <div class="popup-kv"><small>Batería</small><strong>${bat}</strong></div>
         </div>
         <div style="font-size:0.74rem;color:#94a3b8">
-          Última señal: <strong>${formatRelativeTime(bus.lastSeen)}</strong>
-          ${bus.driverName ? ` · ${escapeHtml(bus.driverName)}` : ''}
+          Última señal: <strong>${formatRelativeTime(person.lastSeen)}</strong>
+          ${person.driverName ? ` · Tel: ${escapeHtml(person.driverName)}` : ''}
         </div>
-        <div id="addr-${escapeHtml(bus.id)}" class="popup-address hidden"></div>
+        <div id="addr-${escapeHtml(person.id)}" class="popup-address hidden"></div>
         <div class="popup-actions">
-          <button class="mini-btn" onclick="window.__busActions.follow('${escapeHtml(bus.id)}')">🎯 Seguir</button>
-          <button class="mini-btn" onclick="window.__busActions.geocode('${escapeHtml(bus.id)}')">📍 Dirección</button>
+          <button class="mini-btn" onclick="window.__personActions.follow('${escapeHtml(person.id)}')">🎯 Seguir</button>
+          <button class="mini-btn" onclick="window.__personActions.geocode('${escapeHtml(person.id)}')">📍 Dirección</button>
           <a class="mini-btn" href="${gmapsUrl}" target="_blank" rel="noopener noreferrer">🗺️ Google Maps</a>
-          <button class="mini-btn" onclick="window.__busActions.clearTrail('${escapeHtml(bus.id)}')">🧹 Limpiar ruta</button>
+          <button class="mini-btn" onclick="window.__personActions.clearTrail('${escapeHtml(person.id)}')">🧹 Limpiar ruta</button>
         </div>
       </div>
     `;
   }
 
-  function syncBusOnMap(bus) {
-    if (bus.location && Number.isFinite(bus.location.lat) && Number.isFinite(bus.location.lng)) {
-      const latlng = [bus.location.lat, bus.location.lng];
-      let marker = state.markers.get(bus.id);
+  function syncPersonOnMap(person) {
+    if (person.location && Number.isFinite(person.location.lat) && Number.isFinite(person.location.lng)) {
+      const latlng = [person.location.lat, person.location.lng];
+      let marker = state.markers.get(person.id);
       if (!marker) {
-        marker = L.marker(latlng, { icon: createBusIcon(bus) }).addTo(map);
-        marker.bindPopup(buildPopupHtml(bus));
+        marker = L.marker(latlng, { icon: createPersonIcon(person) }).addTo(map);
+        marker.bindPopup(buildPopupHtml(person));
         marker.on('click', () => {
-          state.selectedBusId = bus.id;
+          state.selectedBusId = person.id;
           renderSidebar();
         });
-        state.markers.set(bus.id, marker);
+        state.markers.set(person.id, marker);
       } else {
         marker.setLatLng(latlng);
-        marker.setIcon(createBusIcon(bus));
-        marker.setPopupContent(buildPopupHtml(bus));
+        marker.setIcon(createPersonIcon(person));
+        marker.setPopupContent(buildPopupHtml(person));
       }
 
-      if (state.followingBusId === bus.id) {
+      if (state.followingBusId === person.id) {
         map.panTo(latlng, { animate: true, duration: 0.6 });
       }
     } else {
-      removeBusFromMap(bus.id);
+      removePersonFromMap(person.id);
     }
 
-    const existingTrail = state.trails.get(bus.id);
-    const points = Array.isArray(bus.trail) ? bus.trail.map((p) => [p[0], p[1]]) : [];
+    const existingTrail = state.trails.get(person.id);
+    const points = Array.isArray(person.trail) ? person.trail.map((p) => [p[0], p[1]]) : [];
     if (state.showTrails && points.length >= 2) {
       if (existingTrail) {
         existingTrail.setLatLngs(points);
-        existingTrail.setStyle({ color: bus.color });
+        existingTrail.setStyle({ color: person.color });
       } else {
         const poly = L.polyline(points, {
-          color: bus.color,
+          color: person.color,
           weight: 4,
           opacity: 0.72,
-          dashArray: bus.status === 'offline' ? '6, 8' : null,
+          dashArray: person.status === 'offline' ? '6, 8' : null,
         }).addTo(map);
-        state.trails.set(bus.id, poly);
+        state.trails.set(person.id, poly);
       }
     } else if (existingTrail) {
       map.removeLayer(existingTrail);
-      state.trails.delete(bus.id);
+      state.trails.delete(person.id);
     }
   }
 
-  function removeBusFromMap(busId) {
-    const marker = state.markers.get(busId);
+  function removePersonFromMap(personId) {
+    const marker = state.markers.get(personId);
     if (marker) {
       map.removeLayer(marker);
-      state.markers.delete(busId);
+      state.markers.delete(personId);
     }
-    const trail = state.trails.get(busId);
+    const trail = state.trails.get(personId);
     if (trail) {
       map.removeLayer(trail);
-      state.trails.delete(busId);
+      state.trails.delete(personId);
     }
   }
 
-  function fitAllBuses() {
+  function fitAllPeople() {
     const coords = [];
-    for (const bus of state.buses.values()) {
-      if (bus.location) coords.push([bus.location.lat, bus.location.lng]);
+    for (const p of state.buses.values()) {
+      if (p.location) coords.push([p.location.lat, p.location.lng]);
     }
     if (coords.length === 0) {
-      showToast('Aún no hay autobuses enviando ubicación', 'info');
+      showToast('Aún no hay personas enviando su ubicación', 'info');
       return;
     }
     if (coords.length === 1) {
@@ -401,38 +418,38 @@
     }
   }
 
-  function setFollowing(busId) {
-    state.followingBusId = busId;
-    if (!busId) {
+  function setFollowing(personId) {
+    state.followingBusId = personId;
+    if (!personId) {
       dom.followBanner.classList.add('hidden');
       return;
     }
-    const bus = state.buses.get(busId);
-    if (!bus) {
+    const person = state.buses.get(personId);
+    if (!person) {
       dom.followBanner.classList.add('hidden');
       return;
     }
-    dom.followBusName.textContent = bus.name;
+    dom.followBusName.textContent = person.name;
     dom.followBanner.classList.remove('hidden');
-    if (bus.location) {
-      map.setView([bus.location.lat, bus.location.lng], Math.max(map.getZoom(), 15), { animate: true });
+    if (person.location) {
+      map.setView([person.location.lat, person.location.lng], Math.max(map.getZoom(), 15), { animate: true });
     }
   }
 
   // --- Sidebar Rendering ---
 
   function renderSidebar() {
-    const buses = Array.from(state.buses.values());
-    const onlineCount = buses.filter((b) => b.status === 'online' || b.status === 'idle').length;
-    const offlineCount = buses.length - onlineCount;
+    const people = Array.from(state.buses.values());
+    const onlineCount = people.filter((b) => b.status === 'online' || b.status === 'idle').length;
+    const offlineCount = people.length - onlineCount;
 
-    dom.statTotal.textContent = buses.length;
+    dom.statTotal.textContent = people.length;
     dom.statOnline.textContent = onlineCount;
     dom.statOffline.textContent = offlineCount;
     dom.mobileOnlineCount.textContent = onlineCount;
 
     const query = state.search.trim().toLowerCase();
-    const filtered = buses.filter((b) => {
+    const filtered = people.filter((b) => {
       if (state.filter === 'online' && b.status === 'offline') return false;
       if (state.filter === 'offline' && b.status !== 'offline') return false;
       if (!query) return true;
@@ -441,61 +458,69 @@
     });
 
     if (filtered.length === 0) {
-      dom.busList.innerHTML = `<div class="empty-state">${
-        buses.length === 0
-          ? 'No tienes autobuses registrados. Haz clic en "+ Autobús".'
-          : 'No se encontraron unidades con ese filtro.'
-      }</div>`;
+      if (people.length === 0) {
+        dom.busList.innerHTML = `
+          <div class="empty-guide">
+            <strong>¿Cómo empezar a ver ubicaciones?</strong>
+            <ol>
+              <li>Presiona <strong>+ Persona</strong> arriba y escribe su nombre.</li>
+              <li>Copia el enlace que se genera o presiona <strong>💬 WhatsApp</strong> para enviárselo.</li>
+              <li>Cuando esa persona abra el link en su celular, aparecerá aquí en tiempo real.</li>
+            </ol>
+          </div>
+        `;
+      } else {
+        dom.busList.innerHTML = '<div class="empty-state">No se encontraron personas con ese filtro.</div>';
+      }
       return;
     }
 
     dom.busList.innerHTML = filtered
-      .map((bus) => {
-        const isSimulating = state.simulators.has(bus.id);
+      .map((person) => {
         const speedText =
-          bus.location && bus.location.speedKmh !== null && bus.status !== 'offline'
-            ? `⚡ ${bus.location.speedKmh} km/h`
+          person.location && person.location.speedKmh !== null && person.status !== 'offline'
+            ? `⚡ ${person.location.speedKmh} km/h`
             : '';
-        const batText = bus.battery !== null ? `🔋 ${bus.battery}%` : '';
+        const batText = person.battery !== null ? `🔋 ${person.battery}%` : '';
         const activeTodayText =
-          bus.todayActiveMs > 0 ? `⏱️ Hoy: ${formatDuration(bus.todayActiveMs)}` : '';
+          person.todayActiveMs > 0 ? `⏱️ Hoy: ${formatDuration(person.todayActiveMs)}` : '';
 
         return `
-          <article class="bus-card ${state.selectedBusId === bus.id ? 'selected' : ''}" data-bus-id="${escapeHtml(bus.id)}">
+          <article class="bus-card ${state.selectedBusId === person.id ? 'selected' : ''}" data-bus-id="${escapeHtml(person.id)}">
             <div class="bus-card-top">
               <div class="bus-title-group">
-                <span class="bus-color-dot" style="background:${escapeHtml(bus.color)}"></span>
+                <span class="bus-color-dot" style="background:${escapeHtml(person.color)}"></span>
                 <div style="min-width:0">
-                  <div class="bus-name">${escapeHtml(bus.name)}</div>
-                  <div class="bus-route">${escapeHtml(bus.route || 'Sin ruta asignada')}</div>
+                  <div class="bus-name">${escapeHtml(person.name)}</div>
+                  <div class="bus-route">${escapeHtml(person.route || 'Sin grupo')}</div>
                 </div>
               </div>
-              <span class="status-pill ${bus.status}">${statusLabel(bus.status)}</span>
+              <span class="status-pill ${person.status}">${statusLabel(person.status)}</span>
             </div>
 
             <div class="bus-meta">
-              ${bus.driverName ? `<span>👤 ${escapeHtml(bus.driverName)}</span>` : ''}
-              ${bus.plate ? `<span>🪪 ${escapeHtml(bus.plate)}</span>` : ''}
-              <span>🕒 ${formatRelativeTime(bus.lastSeen)}</span>
+              ${person.driverName ? `<span>📞 ${escapeHtml(person.driverName)}</span>` : ''}
+              ${person.plate ? `<span>📝 ${escapeHtml(person.plate)}</span>` : ''}
+              <span>🕒 ${formatRelativeTime(person.lastSeen)}</span>
               ${activeTodayText ? `<span>${activeTodayText}</span>` : ''}
               ${speedText ? `<span>${speedText}</span>` : ''}
               ${batText ? `<span>${batText}</span>` : ''}
             </div>
 
             <div class="bus-actions">
-              <button class="mini-btn copy-btn" data-action="share" data-id="${escapeHtml(bus.id)}" title="Ver o copiar link del chofer">
-                🔗 Link chofer
+              <button class="mini-btn copy-btn" data-action="copy" data-id="${escapeHtml(person.id)}" title="Copiar link directo">
+                📋 Copiar link
               </button>
-              <a class="mini-btn wa-btn" href="${getWhatsappUrl(bus)}" target="_blank" rel="noopener noreferrer" data-stop-card="true" title="Enviar enlace por WhatsApp">
+              <a class="mini-btn wa-btn" href="${getWhatsappUrl(person)}" target="_blank" rel="noopener noreferrer" data-stop-card="true" title="Enviar enlace por WhatsApp">
                 💬 WhatsApp
               </a>
-              <button class="mini-btn sim-btn ${isSimulating ? 'running' : ''}" data-action="simulate" data-id="${escapeHtml(bus.id)}" title="Simular movimiento GPS para probar">
-                ${isSimulating ? '⏹ Detener' : '▶ Simular'}
+              <button class="mini-btn" data-action="share" data-id="${escapeHtml(person.id)}" title="Ver enlace completo">
+                🔗 Ver
               </button>
-              <button class="mini-btn" data-action="edit" data-id="${escapeHtml(bus.id)}" title="Editar autobús">
+              <button class="mini-btn" data-action="edit" data-id="${escapeHtml(person.id)}" title="Editar persona">
                 ✏️
               </button>
-              <button class="mini-btn danger-btn" data-action="delete" data-id="${escapeHtml(bus.id)}" title="Eliminar autobús">
+              <button class="mini-btn danger-btn" data-action="delete" data-id="${escapeHtml(person.id)}" title="Eliminar persona">
                 🗑️
               </button>
             </div>
@@ -519,9 +544,8 @@
   }
 
   function renderActivityData(data) {
-    // 1. Summary cards per bus
     if (!data.busesSummary || data.busesSummary.length === 0) {
-      dom.activitySummaryCards.innerHTML = '<div class="empty-state">No hay unidades registradas.</div>';
+      dom.activitySummaryCards.innerHTML = '<div class="empty-state">No hay personas registradas todavía.</div>';
     } else {
       dom.activitySummaryCards.innerHTML = data.busesSummary
         .map(
@@ -533,23 +557,22 @@
             </div>
             <div class="activity-card-big">${formatDuration(b.todayActiveMs)}</div>
             <div class="activity-card-sub">Activo hoy · Total: ${formatDuration(b.totalActiveMs)}</div>
-            <div class="activity-card-sub">${b.sessionsCount} turnos · ${b.totalDistanceKm} km</div>
+            <div class="activity-card-sub">${b.sessionsCount} sesiones · ${b.totalDistanceKm} km</div>
           </div>
         `
         )
         .join('');
     }
 
-    // 2. Driver sessions table
     if (!data.driverSessions || data.driverSessions.length === 0) {
       dom.driverSessionsTbody.innerHTML =
-        '<tr><td colspan="6" class="empty-cell">Aún no hay turnos registrados. Cuando un chofer abra su link aparecerá aquí.</td></tr>';
+        '<tr><td colspan="6" class="empty-cell">Aún no hay actividad registrada. Cuando alguien abra su link aparecerá aquí.</td></tr>';
     } else {
       dom.driverSessionsTbody.innerHTML = data.driverSessions
         .map(
           (s) => `
           <tr>
-            <td><strong>${escapeHtml(s.busName)}</strong>${s.driverName ? `<br><small style="color:#94a3b8">${escapeHtml(s.driverName)}</small>` : ''}</td>
+            <td><strong>${escapeHtml(s.busName)}</strong>${s.route ? `<br><small style="color:#94a3b8">${escapeHtml(s.route)}</small>` : ''}</td>
             <td>${formatDateTime(s.startedAt)}</td>
             <td>${s.active ? '<span class="status-pill online">En curso</span>' : formatDateTime(s.endedAt)}</td>
             <td><strong>${formatDuration(s.durationMs)}</strong></td>
@@ -561,7 +584,6 @@
         .join('');
     }
 
-    // 3. Login history table
     if (!data.loginHistory || data.loginHistory.length === 0) {
       dom.loginHistoryTbody.innerHTML =
         '<tr><td colspan="5" class="empty-cell">Sin registros de inicio de sesión todavía.</td></tr>';
@@ -581,7 +603,6 @@
         .join('');
     }
 
-    // 4. Server 24/7 uptime & Storage cards
     const ka = data.server.keepAlive || {};
     const userSess = data.currentUser || {};
     const isServerless = data.server.mode === 'serverless';
@@ -625,10 +646,10 @@
   function exportSessionsCsv() {
     const sessions = state.lastActivityData?.driverSessions || [];
     if (sessions.length === 0) {
-      showToast('No hay turnos para exportar todavía', 'info');
+      showToast('No hay actividad para exportar todavía', 'info');
       return;
     }
-    const header = ['Unidad', 'Chofer', 'Ruta', 'Inicio', 'Fin', 'Duracion_Minutos', 'Distancia_Km', 'Estado'];
+    const header = ['Persona', 'Telefono', 'Grupo', 'Inicio', 'Fin', 'Duracion_Minutos', 'Distancia_Km', 'Estado'];
     const rows = sessions.map((s) => [
       s.busName,
       s.driverName || '',
@@ -646,7 +667,7 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `actividad-autobuses-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `actividad-personas-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
     showToast('Archivo CSV descargado', 'success');
@@ -654,19 +675,19 @@
 
   // --- Global Popup Callbacks ---
 
-  window.__busActions = {
-    follow(busId) {
-      setFollowing(busId);
+  window.__personActions = {
+    follow(personId) {
+      setFollowing(personId);
     },
-    async geocode(busId) {
-      const bus = state.buses.get(busId);
-      if (!bus || !bus.location) return;
-      const box = document.getElementById(`addr-${busId}`);
+    async geocode(personId) {
+      const person = state.buses.get(personId);
+      if (!person || !person.location) return;
+      const box = document.getElementById(`addr-${personId}`);
       if (!box) return;
       box.classList.remove('hidden');
       box.textContent = 'Buscando dirección...';
       try {
-        const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${bus.location.lat}&lon=${bus.location.lng}&accept-language=es`;
+        const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${person.location.lat}&lon=${person.location.lng}&accept-language=es`;
         const res = await fetch(url);
         const data = await res.json();
         box.textContent = data.display_name || 'Dirección no disponible';
@@ -674,72 +695,15 @@
         box.textContent = 'No se pudo consultar la dirección en este momento.';
       }
     },
-    async clearTrail(busId) {
+    async clearTrail(personId) {
       try {
-        await apiFetch(`/api/buses/${encodeURIComponent(busId)}/clear-trail`, { method: 'POST' });
+        await apiFetch(`/api/buses/${encodeURIComponent(personId)}/clear-trail`, { method: 'POST' });
         showToast('Recorrido limpiado', 'success');
       } catch (err) {
         showToast(err.message, 'error');
       }
     },
   };
-
-  // --- Demo GPS Simulator ---
-
-  function toggleSimulator(busId) {
-    const bus = state.buses.get(busId);
-    if (!bus) return;
-
-    if (state.simulators.has(busId)) {
-      clearInterval(state.simulators.get(busId));
-      state.simulators.delete(busId);
-      fetch(`/api/driver/${encodeURIComponent(bus.token)}/stop`, { method: 'POST' }).catch(() => {});
-      showToast(`Simulación detenida para ${bus.name}`);
-      renderSidebar();
-      return;
-    }
-
-    const center = map.getCenter();
-    let lat = bus.location ? bus.location.lat : center.lat + (Math.random() - 0.5) * 0.01;
-    let lng = bus.location ? bus.location.lng : center.lng + (Math.random() - 0.5) * 0.01;
-    let angle = Math.random() * Math.PI * 2;
-    let battery = 92;
-
-    const sendStep = () => {
-      const currentBus = state.buses.get(busId);
-      if (!currentBus) {
-        clearInterval(state.simulators.get(busId));
-        state.simulators.delete(busId);
-        return;
-      }
-      angle += (Math.random() - 0.5) * 0.35;
-      const stepDist = 0.00045;
-      lat += Math.cos(angle) * stepDist;
-      lng += Math.sin(angle) * stepDist;
-      const heading = ((angle * 180) / Math.PI + 360) % 360;
-      const speedMs = 8 + Math.random() * 6;
-      battery = Math.max(15, battery - 0.1);
-
-      fetch(`/api/driver/${encodeURIComponent(currentBus.token)}/location`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          lat,
-          lng,
-          accuracy: 8,
-          speed: speedMs,
-          heading,
-          battery: Math.round(battery),
-        }),
-      }).catch(() => {});
-    };
-
-    sendStep();
-    const timer = setInterval(sendStep, 2500);
-    state.simulators.set(busId, timer);
-    showToast(`Simulando GPS en vivo para ${bus.name}`, 'success');
-    renderSidebar();
-  }
 
   // --- Modals ---
 
@@ -766,20 +730,20 @@
     });
   }
 
-  function openBusModal(bus = null) {
+  function openPersonModal(person = null) {
     dom.busForm.reset();
-    if (bus) {
-      dom.modalTitle.textContent = `Editar ${bus.name}`;
-      dom.busIdInput.value = bus.id;
-      dom.busNameInput.value = bus.name;
-      dom.busRouteInput.value = bus.route || '';
-      dom.busDriverInput.value = bus.driverName || '';
-      dom.busPlateInput.value = bus.plate || '';
-      setSelectedColor(bus.color || COLOR_PALETTE[0]);
+    if (person) {
+      dom.modalTitle.textContent = `Editar ${person.name}`;
+      dom.busIdInput.value = person.id;
+      dom.busNameInput.value = person.name;
+      dom.busRouteInput.value = person.route || '';
+      dom.busDriverInput.value = person.driverName || '';
+      dom.busPlateInput.value = person.plate || '';
+      setSelectedColor(person.color || COLOR_PALETTE[0]);
       dom.regenTokenField.classList.remove('hidden');
       dom.regenTokenInput.checked = false;
     } else {
-      dom.modalTitle.textContent = 'Registrar Autobús';
+      dom.modalTitle.textContent = 'Registrar Persona';
       dom.busIdInput.value = '';
       setSelectedColor(COLOR_PALETTE[state.buses.size % COLOR_PALETTE.length]);
       dom.regenTokenField.classList.add('hidden');
@@ -788,15 +752,15 @@
     dom.busNameInput.focus();
   }
 
-  function closeBusModal() {
+  function closePersonModal() {
     dom.busModal.classList.add('hidden');
   }
 
-  function openShareModal(bus) {
-    const url = getDriverUrl(bus.token);
-    dom.shareBusLabel.textContent = bus.name;
+  function openShareModal(person) {
+    const url = getShareUrl(person.token);
+    dom.shareBusLabel.textContent = person.name;
     dom.shareUrlInput.value = url;
-    dom.shareWhatsappBtn.href = getWhatsappUrl(bus);
+    dom.shareWhatsappBtn.href = getWhatsappUrl(person);
     dom.shareOpenBtn.href = url;
     dom.shareModal.classList.remove('hidden');
   }
@@ -805,33 +769,33 @@
     dom.shareModal.classList.add('hidden');
   }
 
-  // --- Real-time Sync (SSE for Persistent Server / Smart 3s Polling for Vercel Serverless) ---
+  // --- Real-time Sync ---
 
   function setConnectionStatus(status, text) {
     dom.connectionBadge.className = `conn-badge ${status}`;
     dom.connectionText.textContent = text;
   }
 
-  function applyBusesSnapshot(buses) {
+  function applySnapshot(people) {
     const seenIds = new Set();
     let anyFirstLocation = false;
-    for (const bus of buses || []) {
-      const prev = state.buses.get(bus.id);
-      if ((!prev || !prev.location) && Boolean(bus.location)) anyFirstLocation = true;
-      state.buses.set(bus.id, bus);
-      seenIds.add(bus.id);
-      syncBusOnMap(bus);
+    for (const p of people || []) {
+      const prev = state.buses.get(p.id);
+      if ((!prev || !prev.location) && Boolean(p.location)) anyFirstLocation = true;
+      state.buses.set(p.id, p);
+      seenIds.add(p.id);
+      syncPersonOnMap(p);
     }
     for (const id of Array.from(state.buses.keys())) {
       if (!seenIds.has(id)) {
         state.buses.delete(id);
-        removeBusFromMap(id);
+        removePersonFromMap(id);
         if (state.followingBusId === id) setFollowing(null);
       }
     }
     renderSidebar();
     if (!state.hasAutoFitted && (anyFirstLocation || Array.from(state.buses.values()).some((b) => b.location))) {
-      fitAllBuses();
+      fitAllPeople();
       state.hasAutoFitted = true;
     }
   }
@@ -847,11 +811,11 @@
     }
   }
 
-  async function pollBusesOnce() {
+  async function pollOnce() {
     try {
       const data = await apiFetch('/api/buses');
       setConnectionStatus('connected', 'En vivo');
-      applyBusesSnapshot(data.buses || []);
+      applySnapshot(data.buses || []);
     } catch {
       if (state.user) setConnectionStatus('disconnected', 'Reconectando...');
     }
@@ -862,8 +826,8 @@
 
     if (state.mode === 'serverless') {
       setConnectionStatus('connecting', 'Sincronizando');
-      pollBusesOnce();
-      state.pollTimer = setInterval(pollBusesOnce, 3000);
+      pollOnce();
+      state.pollTimer = setInterval(pollOnce, 3000);
       return;
     }
 
@@ -871,50 +835,42 @@
     const es = new EventSource('/api/stream');
     state.eventSource = es;
 
-    es.onopen = () => {
-      setConnectionStatus('connected', 'En vivo');
-    };
+    es.onopen = () => setConnectionStatus('connected', 'En vivo');
 
     es.addEventListener('snapshot', (ev) => {
       const data = JSON.parse(ev.data);
-      applyBusesSnapshot(data.buses || []);
+      applySnapshot(data.buses || []);
     });
 
     es.addEventListener('bus_created', (ev) => {
-      const bus = JSON.parse(ev.data);
-      state.buses.set(bus.id, bus);
-      syncBusOnMap(bus);
+      const p = JSON.parse(ev.data);
+      state.buses.set(p.id, p);
+      syncPersonOnMap(p);
       renderSidebar();
     });
 
     es.addEventListener('bus_update', (ev) => {
-      const bus = JSON.parse(ev.data);
-      const prev = state.buses.get(bus.id);
-      const isFirstLocation = (!prev || !prev.location) && Boolean(bus.location);
-      state.buses.set(bus.id, bus);
-      syncBusOnMap(bus);
+      const p = JSON.parse(ev.data);
+      const prev = state.buses.get(p.id);
+      const isFirstLocation = (!prev || !prev.location) && Boolean(p.location);
+      state.buses.set(p.id, p);
+      syncPersonOnMap(p);
       renderSidebar();
       if (isFirstLocation && !state.hasAutoFitted) {
-        fitAllBuses();
+        fitAllPeople();
         state.hasAutoFitted = true;
       }
     });
 
     es.addEventListener('bus_deleted', (ev) => {
       const { id } = JSON.parse(ev.data);
-      if (state.simulators.has(id)) {
-        clearInterval(state.simulators.get(id));
-        state.simulators.delete(id);
-      }
       state.buses.delete(id);
-      removeBusFromMap(id);
+      removePersonFromMap(id);
       if (state.followingBusId === id) setFollowing(null);
       renderSidebar();
     });
 
-    es.onerror = () => {
-      setConnectionStatus('disconnected', 'Reconectando...');
-    };
+    es.onerror = () => setConnectionStatus('disconnected', 'Reconectando...');
   }
 
   function onAuthenticated(user, meta = {}) {
@@ -938,12 +894,12 @@
 
   dom.openSidebarBtn.addEventListener('click', () => dom.sidebar.classList.add('open'));
   dom.closeSidebarBtn.addEventListener('click', () => dom.sidebar.classList.remove('open'));
-  dom.addBusBtn.addEventListener('click', () => openBusModal(null));
-  dom.closeModalBtn.addEventListener('click', closeBusModal);
-  dom.cancelModalBtn.addEventListener('click', closeBusModal);
+  dom.addBusBtn.addEventListener('click', () => openPersonModal(null));
+  dom.closeModalBtn.addEventListener('click', closePersonModal);
+  dom.cancelModalBtn.addEventListener('click', closePersonModal);
   dom.closeShareModalBtn.addEventListener('click', closeShareModal);
   dom.stopFollowBtn.addEventListener('click', () => setFollowing(null));
-  dom.fitAllBtn.addEventListener('click', fitAllBuses);
+  dom.fitAllBtn.addEventListener('click', fitAllPeople);
 
   dom.activityBtn.addEventListener('click', () => {
     dom.activityModal.classList.remove('hidden');
@@ -970,8 +926,8 @@
   dom.toggleTrailsBtn.addEventListener('click', () => {
     state.showTrails = !state.showTrails;
     dom.toggleTrailsBtn.classList.toggle('active', state.showTrails);
-    for (const bus of state.buses.values()) {
-      syncBusOnMap(bus);
+    for (const p of state.buses.values()) {
+      syncPersonOnMap(p);
     }
   });
 
@@ -992,7 +948,7 @@
   });
 
   dom.shareCopyBtn.addEventListener('click', () => {
-    copyToClipboard(dom.shareUrlInput.value, 'Enlace del chofer copiado');
+    copyToClipboard(dom.shareUrlInput.value, 'Enlace copiado');
   });
 
   [dom.busModal, dom.shareModal, dom.activityModal].forEach((modal) => {
@@ -1001,7 +957,7 @@
     });
   });
 
-  // Login Form Submit
+  // Login Form
   dom.loginForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     dom.loginError.classList.add('hidden');
@@ -1033,14 +989,13 @@
     }
   });
 
-  // Logout
   dom.logoutBtn.addEventListener('click', async () => {
     await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
     requireLoginUI();
     showToast('Sesión cerrada');
   });
 
-  // Bus Form submit
+  // Person Form
   dom.busForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const id = dom.busIdInput.value;
@@ -1055,34 +1010,34 @@
 
     try {
       if (id) {
-        const { bus } = await apiFetch(`/api/buses/${encodeURIComponent(id)}`, {
+        const { bus: person } = await apiFetch(`/api/buses/${encodeURIComponent(id)}`, {
           method: 'PUT',
           body: JSON.stringify(payload),
         });
-        state.buses.set(bus.id, bus);
-        syncBusOnMap(bus);
+        state.buses.set(person.id, person);
+        syncPersonOnMap(person);
         renderSidebar();
-        closeBusModal();
-        showToast(`${bus.name} actualizado`, 'success');
-        if (payload.regenerateToken) openShareModal(bus);
+        closePersonModal();
+        showToast(`${person.name} actualizado`, 'success');
+        if (payload.regenerateToken) openShareModal(person);
       } else {
-        const { bus } = await apiFetch('/api/buses', {
+        const { bus: person } = await apiFetch('/api/buses', {
           method: 'POST',
           body: JSON.stringify(payload),
         });
-        state.buses.set(bus.id, bus);
-        syncBusOnMap(bus);
+        state.buses.set(person.id, person);
+        syncPersonOnMap(person);
         renderSidebar();
-        closeBusModal();
-        showToast(`${bus.name} registrado`, 'success');
-        openShareModal(bus);
+        closePersonModal();
+        showToast(`${person.name} registrado`, 'success');
+        openShareModal(person);
       }
     } catch (err) {
       showToast(err.message, 'error');
     }
   });
 
-  // Delegated clicks inside bus list
+  // Delegated clicks inside people list
   dom.busList.addEventListener('click', async (e) => {
     if (e.target.closest('[data-stop-card="true"]')) return;
 
@@ -1091,23 +1046,23 @@
       e.stopPropagation();
       const action = actionBtn.dataset.action;
       const id = actionBtn.dataset.id;
-      const bus = state.buses.get(id);
-      if (!bus) return;
+      const person = state.buses.get(id);
+      if (!person) return;
 
-      if (action === 'share') {
-        openShareModal(bus);
-      } else if (action === 'simulate') {
-        toggleSimulator(id);
+      if (action === 'copy') {
+        copyToClipboard(getShareUrl(person.token), `Enlace de ${person.name} copiado`);
+      } else if (action === 'share') {
+        openShareModal(person);
       } else if (action === 'edit') {
-        openBusModal(bus);
+        openPersonModal(person);
       } else if (action === 'delete') {
-        if (!confirm(`¿Eliminar "${bus.name}"? El enlace del chofer dejará de funcionar.`)) return;
+        if (!confirm(`¿Eliminar a "${person.name}"? Su enlace dejará de funcionar.`)) return;
         try {
           await apiFetch(`/api/buses/${encodeURIComponent(id)}`, { method: 'DELETE' });
           state.buses.delete(id);
-          removeBusFromMap(id);
+          removePersonFromMap(id);
           renderSidebar();
-          showToast(`${bus.name} eliminado`, 'success');
+          showToast(`${person.name} eliminado`, 'success');
         } catch (err) {
           showToast(err.message, 'error');
         }
@@ -1117,24 +1072,23 @@
 
     const card = e.target.closest('.bus-card');
     if (!card) return;
-    const bus = state.buses.get(card.dataset.busId);
-    if (!bus) return;
+    const person = state.buses.get(card.dataset.busId);
+    if (!person) return;
 
-    state.selectedBusId = bus.id;
+    state.selectedBusId = person.id;
     renderSidebar();
     dom.sidebar.classList.remove('open');
 
-    if (bus.location) {
-      map.setView([bus.location.lat, bus.location.lng], Math.max(map.getZoom(), 15), { animate: true });
-      const marker = state.markers.get(bus.id);
+    if (person.location) {
+      map.setView([person.location.lat, person.location.lng], Math.max(map.getZoom(), 15), { animate: true });
+      const marker = state.markers.get(person.id);
       if (marker) marker.openPopup();
     } else {
-      showToast(`${bus.name} aún no ha enviado su ubicación. Comparte su link al chofer.`, 'info');
-      openShareModal(bus);
+      showToast(`${person.name} aún no ha abierto su enlace.`, 'info');
+      openShareModal(person);
     }
   });
 
-  // Periodic refresh of relative timestamps & active durations
   setInterval(() => {
     if (state.buses.size > 0 && state.user) renderSidebar();
   }, 5000);
