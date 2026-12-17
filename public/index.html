@@ -31,7 +31,7 @@
           </div>
           <div>
             <h1>BusTrack</h1>
-            <p class="subtitle">Rastreo GPS gratuito</p>
+            <p class="subtitle">Rastreo GPS 24/7</p>
           </div>
         </div>
         <div class="header-right">
@@ -61,9 +61,14 @@
 
       <!-- Actions & Search -->
       <div class="sidebar-controls">
-        <button id="addBusBtn" class="btn btn-primary btn-full">
-          <span>+</span> Registrar Autobús
-        </button>
+        <div class="action-row-dual">
+          <button id="addBusBtn" class="btn btn-primary">
+            <span>+</span> Autobús
+          </button>
+          <button id="activityBtn" class="btn btn-secondary" title="Ver tiempo de actividad, turnos e inicios de sesión">
+            📊 Actividad
+          </button>
+        </div>
         <div class="search-row">
           <input
             type="search"
@@ -82,7 +87,7 @@
 
       <!-- HTTPS Notice (shown only when accessed over plain HTTP on non-localhost) -->
       <div id="httpsNotice" class="notice-banner hidden">
-        <strong>Nota GPS:</strong> Para que los choferes compartan ubicación desde su celular, abre el panel mediante <strong>HTTPS</strong> (ver README).
+        <strong>Nota GPS:</strong> Para que los choferes compartan ubicación desde su celular, abre el panel mediante <strong>HTTPS</strong>.
       </div>
 
       <!-- Bus List -->
@@ -91,7 +96,10 @@
       </div>
 
       <footer class="sidebar-footer">
-        <span>Mapas: OpenStreetMap &amp; CartoDB (100% gratis)</span>
+        <div class="user-footer-row">
+          <span id="currentUserLabel" class="user-label">Sesión: —</span>
+          <button id="logoutBtn" class="btn-logout hidden" title="Cerrar sesión">Salir</button>
+        </div>
       </footer>
     </aside>
 
@@ -188,7 +196,7 @@
       </div>
       <div class="modal-body">
         <p class="share-desc">
-          Envía este enlace a <strong id="shareBusLabel"></strong>. Al abrirlo en su navegador y aceptar el permiso de ubicación, aparecerá automáticamente en tu mapa.
+          Envía este enlace a <strong id="shareBusLabel"></strong>. Al abrirlo en su navegador y aceptar el permiso de ubicación, aparecerá automáticamente en tu mapa y registrará su tiempo de actividad.
         </p>
         <div class="link-box">
           <input type="text" id="shareUrlInput" class="input" readonly />
@@ -206,21 +214,112 @@
     </div>
   </div>
 
-  <!-- Modal: Admin PIN (only shown if server configured with ADMIN_PIN) -->
-  <div id="pinModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
-    <div class="modal-card modal-sm">
+  <!-- Modal: Activity & Login History -->
+  <div id="activityModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="activityModalTitle">
+    <div class="modal-card modal-lg">
       <div class="modal-header">
-        <h2>Acceso al Panel</h2>
+        <h2 id="activityModalTitle">📊 Tiempo de Actividad y Sesiones</h2>
+        <div class="header-right">
+          <button id="refreshActivityBtn" class="mini-btn" title="Actualizar datos">🔄 Actualizar</button>
+          <button id="exportCsvBtn" class="mini-btn copy-btn" title="Descargar historial de actividad en CSV">⬇️ CSV</button>
+          <button id="closeActivityModalBtn" class="icon-btn" aria-label="Cerrar">✕</button>
+        </div>
       </div>
-      <form id="pinForm" class="modal-body">
-        <p class="share-desc">Este panel está protegido con PIN de administrador.</p>
+
+      <div class="modal-tabs" role="tablist">
+        <button class="modal-tab active" data-tab="buses">🚌 Actividad de Autobuses</button>
+        <button class="modal-tab" data-tab="logins">🔐 Inicios de Sesión</button>
+        <button class="modal-tab" data-tab="server">⚡ Servicio 24/7</button>
+      </div>
+
+      <div class="modal-body activity-body">
+        <!-- Tab 1: Bus Activity & Shifts -->
+        <div id="tab-buses" class="activity-pane">
+          <div id="activitySummaryCards" class="activity-summary-grid"></div>
+          <h3 class="section-heading">Historial de turnos y tiempo activo</h3>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Unidad</th>
+                  <th>Inicio</th>
+                  <th>Fin</th>
+                  <th>Tiempo activo</th>
+                  <th>Distancia</th>
+                  <th>Estado</th>
+                </tr>
+              </thead>
+              <tbody id="driverSessionsTbody">
+                <tr><td colspan="6" class="empty-cell">Cargando...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tab 2: Admin Login History -->
+        <div id="tab-logins" class="activity-pane hidden">
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Fecha y hora</th>
+                  <th>Usuario</th>
+                  <th>Resultado</th>
+                  <th>IP</th>
+                  <th>Dispositivo</th>
+                </tr>
+              </thead>
+              <tbody id="loginHistoryTbody">
+                <tr><td colspan="5" class="empty-cell">Cargando...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tab 3: Server Uptime & Keep-Alive -->
+        <div id="tab-server" class="activity-pane hidden">
+          <div id="serverStatusCards" class="activity-summary-grid"></div>
+          <div class="keepalive-box">
+            <h4>URL de monitoreo Keep-Alive (Anti-suspensión 24/7)</h4>
+            <p class="share-desc">
+              El servidor se auto-mantiene despierto automáticamente en Render usando <code>RENDER_EXTERNAL_URL</code>. Para garantizar 24/7 incluso si Render reinicia el contenedor, también puedes agregar esta URL gratis en <strong>UptimeRobot</strong> o <strong>cron-job.org</strong> cada 5 minutos (o activar el GitHub Action incluido):
+            </p>
+            <div class="link-box">
+              <input type="text" id="pingUrlInput" class="input" readonly />
+              <button id="copyPingUrlBtn" class="btn btn-primary">Copiar</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Full-Screen Login Modal -->
+  <div id="loginModal" class="modal-backdrop login-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="loginTitle">
+    <div class="modal-card modal-sm">
+      <div class="login-hero">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M8 6v6" /><path d="M15 6v6" /><path d="M2 12h19.6" />
+            <path d="M18 18h3s.5-1.7.8-2.8c.1-.4.2-.8.2-1.2 0-.4-.1-.8-.2-1.2l-1.4-5C20.1 6.8 19.1 6 18 6H4a2 2 0 0 0-2 2v10h3" />
+            <circle cx="7" cy="18" r="2" /><path d="M9 18h5" /><circle cx="16" cy="18" r="2" />
+          </svg>
+        </div>
+        <h2 id="loginTitle">BusTrack Panel</h2>
+        <p class="subtitle">Inicia sesión para ver tu flota en vivo</p>
+      </div>
+      <form id="loginForm" class="modal-body">
         <label class="field">
-          <span>PIN</span>
-          <input type="password" id="pinInput" class="input" placeholder="Ingresa el PIN" required />
+          <span>Usuario</span>
+          <input type="text" id="loginUserInput" class="input" placeholder="admin" autocomplete="username" required />
         </label>
-        <p id="pinError" class="error-text hidden"></p>
+        <label class="field">
+          <span>Contraseña</span>
+          <input type="password" id="loginPassInput" class="input" placeholder="••••••••" autocomplete="current-password" required />
+        </label>
+        <p id="loginError" class="error-text hidden"></p>
         <div class="modal-actions">
-          <button type="submit" class="btn btn-primary btn-full">Entrar</button>
+          <button type="submit" id="loginSubmitBtn" class="btn btn-primary btn-full">Iniciar Sesión</button>
         </div>
       </form>
     </div>

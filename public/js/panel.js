@@ -38,10 +38,11 @@
     selectedBusId: null,
     followingBusId: null,
     showTrails: true,
-    adminPin: sessionStorage.getItem('bustrack_pin') || '',
+    user: null,
     eventSource: null,
-    simulators: new Map(), // busId -> intervalId
+    simulators: new Map(),
     hasAutoFitted: false,
+    lastActivityData: null,
   };
 
   // DOM Elements
@@ -56,10 +57,13 @@
     statOffline: document.getElementById('statOffline'),
     mobileOnlineCount: document.getElementById('mobileOnlineCount'),
     addBusBtn: document.getElementById('addBusBtn'),
+    activityBtn: document.getElementById('activityBtn'),
     searchInput: document.getElementById('searchInput'),
     filterTabs: document.querySelectorAll('.filter-tab'),
     busList: document.getElementById('busList'),
     httpsNotice: document.getElementById('httpsNotice'),
+    currentUserLabel: document.getElementById('currentUserLabel'),
+    logoutBtn: document.getElementById('logoutBtn'),
     fitAllBtn: document.getElementById('fitAllBtn'),
     toggleTrailsBtn: document.getElementById('toggleTrailsBtn'),
     mapStyleSelect: document.getElementById('mapStyleSelect'),
@@ -89,17 +93,32 @@
     shareCopyBtn: document.getElementById('shareCopyBtn'),
     shareWhatsappBtn: document.getElementById('shareWhatsappBtn'),
     shareOpenBtn: document.getElementById('shareOpenBtn'),
-    // PIN Modal
-    pinModal: document.getElementById('pinModal'),
-    pinForm: document.getElementById('pinForm'),
-    pinInput: document.getElementById('pinInput'),
-    pinError: document.getElementById('pinError'),
+    // Activity Modal
+    activityModal: document.getElementById('activityModal'),
+    closeActivityModalBtn: document.getElementById('closeActivityModalBtn'),
+    refreshActivityBtn: document.getElementById('refreshActivityBtn'),
+    exportCsvBtn: document.getElementById('exportCsvBtn'),
+    activityTabs: document.querySelectorAll('.modal-tab'),
+    activityPanes: document.querySelectorAll('.activity-pane'),
+    activitySummaryCards: document.getElementById('activitySummaryCards'),
+    driverSessionsTbody: document.getElementById('driverSessionsTbody'),
+    loginHistoryTbody: document.getElementById('loginHistoryTbody'),
+    serverStatusCards: document.getElementById('serverStatusCards'),
+    pingUrlInput: document.getElementById('pingUrlInput'),
+    copyPingUrlBtn: document.getElementById('copyPingUrlBtn'),
+    // Login Modal
+    loginModal: document.getElementById('loginModal'),
+    loginForm: document.getElementById('loginForm'),
+    loginUserInput: document.getElementById('loginUserInput'),
+    loginPassInput: document.getElementById('loginPassInput'),
+    loginError: document.getElementById('loginError'),
+    loginSubmitBtn: document.getElementById('loginSubmitBtn'),
     toastContainer: document.getElementById('toastContainer'),
   };
 
   // --- Map Init ---
   const map = L.map('map', {
-    center: [19.4326, -99.1332], // Default view (auto-centers to user/buses)
+    center: [19.4326, -99.1332],
     zoom: 12,
     zoomControl: true,
   });
@@ -119,11 +138,8 @@
   dom.mapStyleSelect.value = savedStyle;
   setMapStyle(savedStyle);
 
-  // Stop following if the user drags the map manually
   map.on('dragstart', () => {
-    if (state.followingBusId) {
-      setFollowing(null);
-    }
+    if (state.followingBusId) setFollowing(null);
   });
 
   // --- Helpers ---
@@ -145,6 +161,27 @@
     const url = getDriverUrl(bus.token);
     const text = `Hola${bus.driverName ? ' ' + bus.driverName : ''}, abre este enlace para compartir la ubicación en vivo de ${bus.name}: ${url}`;
     return `https://wa.me/?text=${encodeURIComponent(text)}`;
+  }
+
+  function formatDuration(ms) {
+    const totalSec = Math.max(0, Math.floor((ms || 0) / 1000));
+    const hrs = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    if (hrs > 0) return `${hrs}h ${mins}m`;
+    if (mins > 0) return `${mins}m ${secs}s`;
+    return `${secs}s`;
+  }
+
+  function formatDateTime(ts) {
+    if (!ts) return '—';
+    return new Date(ts).toLocaleString('es-MX', {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
   }
 
   function formatRelativeTime(ts) {
@@ -173,10 +210,10 @@
     setTimeout(() => el.remove(), 3200);
   }
 
-  async function copyToClipboard(text) {
+  async function copyToClipboard(text, msg = 'Copiado al portapapeles') {
     try {
       await navigator.clipboard.writeText(text);
-      showToast('Enlace copiado al portapapeles', 'success');
+      showToast(msg, 'success');
     } catch {
       const temp = document.createElement('textarea');
       temp.value = text;
@@ -184,8 +221,20 @@
       temp.select();
       document.execCommand('copy');
       temp.remove();
-      showToast('Enlace copiado al portapapeles', 'success');
+      showToast(msg, 'success');
     }
+  }
+
+  function requireLoginUI() {
+    if (state.eventSource) {
+      state.eventSource.close();
+      state.eventSource = null;
+    }
+    state.user = null;
+    dom.logoutBtn.classList.add('hidden');
+    dom.currentUserLabel.textContent = 'Sesión: desconectado';
+    dom.loginModal.classList.remove('hidden');
+    dom.loginUserInput.focus();
   }
 
   async function apiFetch(url, options = {}) {
@@ -193,11 +242,12 @@
     if (options.body && !headers['Content-Type']) {
       headers['Content-Type'] = 'application/json';
     }
-    if (state.adminPin) {
-      headers['X-Admin-Pin'] = state.adminPin;
-    }
-    const res = await fetch(url, { ...options, headers });
+    const res = await fetch(url, { ...options, headers, credentials: 'same-origin' });
     const data = await res.json().catch(() => ({}));
+    if (res.status === 401) {
+      requireLoginUI();
+      throw new Error(data.error || 'Sesión expirada');
+    }
     if (!res.ok) {
       const err = new Error(data.error || `Error ${res.status}`);
       err.status = res.status;
@@ -243,6 +293,7 @@
     const speed = loc && loc.speedKmh !== null && loc.speedKmh !== undefined ? `${loc.speedKmh} km/h` : '--';
     const acc = loc && loc.accuracy !== null ? `±${loc.accuracy} m` : '--';
     const bat = bus.battery !== null && bus.battery !== undefined ? `${bus.battery}%` : '--';
+    const activeToday = formatDuration(bus.todayActiveMs || 0);
     const gmapsUrl = loc ? `https://www.google.com/maps?q=${loc.lat},${loc.lng}` : '#';
 
     return `
@@ -254,13 +305,13 @@
         ${bus.route ? `<div style="color:#94a3b8;font-size:0.78rem">${escapeHtml(bus.route)}</div>` : ''}
         <div class="popup-grid">
           <div class="popup-kv"><small>Velocidad</small><strong>${speed}</strong></div>
+          <div class="popup-kv"><small>Activo hoy</small><strong>${activeToday}</strong></div>
           <div class="popup-kv"><small>Precisión GPS</small><strong>${acc}</strong></div>
-          <div class="popup-kv"><small>Chofer</small><strong>${escapeHtml(bus.driverName || '—')}</strong></div>
           <div class="popup-kv"><small>Batería</small><strong>${bat}</strong></div>
         </div>
         <div style="font-size:0.74rem;color:#94a3b8">
           Última señal: <strong>${formatRelativeTime(bus.lastSeen)}</strong>
-          ${bus.plate ? ` · Placa: <strong>${escapeHtml(bus.plate)}</strong>` : ''}
+          ${bus.driverName ? ` · ${escapeHtml(bus.driverName)}` : ''}
         </div>
         <div id="addr-${escapeHtml(bus.id)}" class="popup-address hidden"></div>
         <div class="popup-actions">
@@ -274,7 +325,6 @@
   }
 
   function syncBusOnMap(bus) {
-    // Update marker
     if (bus.location && Number.isFinite(bus.location.lat) && Number.isFinite(bus.location.lng)) {
       const latlng = [bus.location.lat, bus.location.lng];
       let marker = state.markers.get(bus.id);
@@ -299,7 +349,6 @@
       removeBusFromMap(bus.id);
     }
 
-    // Update trail polyline
     const existingTrail = state.trails.get(bus.id);
     const points = Array.isArray(bus.trail) ? bus.trail.map((p) => [p[0], p[1]]) : [];
     if (state.showTrails && points.length >= 2) {
@@ -392,7 +441,7 @@
     if (filtered.length === 0) {
       dom.busList.innerHTML = `<div class="empty-state">${
         buses.length === 0
-          ? 'No tienes autobuses registrados. Haz clic en "+ Registrar Autobús".'
+          ? 'No tienes autobuses registrados. Haz clic en "+ Autobús".'
           : 'No se encontraron unidades con ese filtro.'
       }</div>`;
       return;
@@ -406,6 +455,8 @@
             ? `⚡ ${bus.location.speedKmh} km/h`
             : '';
         const batText = bus.battery !== null ? `🔋 ${bus.battery}%` : '';
+        const activeTodayText =
+          bus.todayActiveMs > 0 ? `⏱️ Hoy: ${formatDuration(bus.todayActiveMs)}` : '';
 
         return `
           <article class="bus-card ${state.selectedBusId === bus.id ? 'selected' : ''}" data-bus-id="${escapeHtml(bus.id)}">
@@ -424,6 +475,7 @@
               ${bus.driverName ? `<span>👤 ${escapeHtml(bus.driverName)}</span>` : ''}
               ${bus.plate ? `<span>🪪 ${escapeHtml(bus.plate)}</span>` : ''}
               <span>🕒 ${formatRelativeTime(bus.lastSeen)}</span>
+              ${activeTodayText ? `<span>${activeTodayText}</span>` : ''}
               ${speedText ? `<span>${speedText}</span>` : ''}
               ${batText ? `<span>${batText}</span>` : ''}
             </div>
@@ -451,6 +503,143 @@
       .join('');
   }
 
+  // --- Activity & Login Audit Modal ---
+
+  async function loadActivityModal() {
+    dom.pingUrlInput.value = `${window.location.origin}/api/ping`;
+    try {
+      const data = await apiFetch('/api/activity');
+      state.lastActivityData = data;
+      renderActivityData(data);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  function renderActivityData(data) {
+    // 1. Summary cards per bus
+    if (!data.busesSummary || data.busesSummary.length === 0) {
+      dom.activitySummaryCards.innerHTML = '<div class="empty-state">No hay unidades registradas.</div>';
+    } else {
+      dom.activitySummaryCards.innerHTML = data.busesSummary
+        .map(
+          (b) => `
+          <div class="activity-card">
+            <div class="activity-card-title">
+              <span class="bus-color-dot" style="background:${escapeHtml(b.color)}"></span>
+              <span>${escapeHtml(b.name)}</span>
+            </div>
+            <div class="activity-card-big">${formatDuration(b.todayActiveMs)}</div>
+            <div class="activity-card-sub">Activo hoy · Total: ${formatDuration(b.totalActiveMs)}</div>
+            <div class="activity-card-sub">${b.sessionsCount} turnos · ${b.totalDistanceKm} km</div>
+          </div>
+        `
+        )
+        .join('');
+    }
+
+    // 2. Driver sessions table
+    if (!data.driverSessions || data.driverSessions.length === 0) {
+      dom.driverSessionsTbody.innerHTML =
+        '<tr><td colspan="6" class="empty-cell">Aún no hay turnos registrados. Cuando un chofer abra su link aparecerá aquí.</td></tr>';
+    } else {
+      dom.driverSessionsTbody.innerHTML = data.driverSessions
+        .map(
+          (s) => `
+          <tr>
+            <td><strong>${escapeHtml(s.busName)}</strong>${s.driverName ? `<br><small style="color:#94a3b8">${escapeHtml(s.driverName)}</small>` : ''}</td>
+            <td>${formatDateTime(s.startedAt)}</td>
+            <td>${s.active ? '<span class="status-pill online">En curso</span>' : formatDateTime(s.endedAt)}</td>
+            <td><strong>${formatDuration(s.durationMs)}</strong></td>
+            <td>${s.distanceKm} km</td>
+            <td>${escapeHtml(s.reason || '—')}</td>
+          </tr>
+        `
+        )
+        .join('');
+    }
+
+    // 3. Login history table
+    if (!data.loginHistory || data.loginHistory.length === 0) {
+      dom.loginHistoryTbody.innerHTML =
+        '<tr><td colspan="5" class="empty-cell">Sin registros de inicio de sesión todavía.</td></tr>';
+    } else {
+      dom.loginHistoryTbody.innerHTML = data.loginHistory
+        .map(
+          (l) => `
+          <tr>
+            <td>${formatDateTime(l.timestamp)}</td>
+            <td><strong>${escapeHtml(l.username)}</strong></td>
+            <td><span class="status-pill ${l.success ? 'online' : 'offline'}">${l.success ? 'Exitoso' : 'Rechazado'}</span></td>
+            <td>${escapeHtml(l.ip)}</td>
+            <td title="${escapeHtml(l.userAgent)}">${escapeHtml((l.userAgent || '').slice(0, 38))}</td>
+          </tr>
+        `
+        )
+        .join('');
+    }
+
+    // 4. Server 24/7 uptime & Keep-Alive cards
+    const ka = data.server.keepAlive || {};
+    const userSess = data.currentUser || {};
+    dom.serverStatusCards.innerHTML = `
+      <div class="activity-card">
+        <div class="activity-card-title">🟢 Servidor Encendido</div>
+        <div class="activity-card-big">${formatDuration(data.server.uptimeMs)}</div>
+        <div class="activity-card-sub">Desde ${formatDateTime(data.server.startedAt)}</div>
+      </div>
+      <div class="activity-card">
+        <div class="activity-card-title">⚡ Auto Keep-Alive</div>
+        <div class="activity-card-big">${ka.enabled ? 'Activo' : 'Esperando Render'}</div>
+        <div class="activity-card-sub">${
+          ka.enabled
+            ? `Pings: ${ka.pingCount} · Cada ${Math.round((ka.intervalMs || 600000) / 60000)} min`
+            : 'Se activa solo con RENDER_EXTERNAL_URL'
+        }</div>
+      </div>
+      <div class="activity-card">
+        <div class="activity-card-title">📡 Último Ping Externo</div>
+        <div class="activity-card-big">${ka.lastExternalPingAt ? formatRelativeTime(ka.lastExternalPingAt) : 'Pendiente'}</div>
+        <div class="activity-card-sub">Endpoint: /api/ping</div>
+      </div>
+      <div class="activity-card">
+        <div class="activity-card-title">👤 Tu Sesión Actual</div>
+        <div class="activity-card-big">${formatDuration(userSess.sessionDurationMs || 0)}</div>
+        <div class="activity-card-sub">Usuario: ${escapeHtml(userSess.username || '—')}</div>
+      </div>
+    `;
+  }
+
+  function exportSessionsCsv() {
+    const sessions = state.lastActivityData?.driverSessions || [];
+    if (sessions.length === 0) {
+      showToast('No hay turnos para exportar todavía', 'info');
+      return;
+    }
+    const header = ['Unidad', 'Chofer', 'Ruta', 'Inicio', 'Fin', 'Duracion_Minutos', 'Distancia_Km', 'Estado'];
+    const rows = sessions.map((s) => [
+      s.busName,
+      s.driverName || '',
+      s.route || '',
+      new Date(s.startedAt).toISOString(),
+      s.endedAt ? new Date(s.endedAt).toISOString() : 'EN_CURSO',
+      Math.round((s.durationMs || 0) / 6000) / 10,
+      s.distanceKm || 0,
+      s.reason || '',
+    ]);
+    const csv = [header, ...rows]
+      .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `actividad-autobuses-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Archivo CSV descargado', 'success');
+  }
+
   // --- Global Popup Callbacks ---
 
   window.__busActions = {
@@ -465,7 +654,6 @@
       box.classList.remove('hidden');
       box.textContent = 'Buscando dirección...';
       try {
-        // Free OpenStreetMap Nominatim reverse geocoding
         const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${bus.location.lat}&lon=${bus.location.lng}&accept-language=es`;
         const res = await fetch(url);
         const data = await res.json();
@@ -484,7 +672,7 @@
     },
   };
 
-  // --- Demo GPS Simulator (for instant testing without walking outside) ---
+  // --- Demo GPS Simulator ---
 
   function toggleSimulator(busId) {
     const bus = state.buses.get(busId);
@@ -513,11 +701,11 @@
         return;
       }
       angle += (Math.random() - 0.5) * 0.35;
-      const stepDist = 0.00045; // ~50m
+      const stepDist = 0.00045;
       lat += Math.cos(angle) * stepDist;
       lng += Math.sin(angle) * stepDist;
       const heading = ((angle * 180) / Math.PI + 360) % 360;
-      const speedMs = 8 + Math.random() * 6; // ~28-50 km/h
+      const speedMs = 8 + Math.random() * 6;
       battery = Math.max(15, battery - 0.1);
 
       fetch(`/api/driver/${encodeURIComponent(currentBus.token)}/location`, {
@@ -619,8 +807,7 @@
     }
     setConnectionStatus('connecting', 'Conectando');
 
-    const pinQuery = state.adminPin ? `?pin=${encodeURIComponent(state.adminPin)}` : '';
-    const es = new EventSource(`/api/stream${pinQuery}`);
+    const es = new EventSource('/api/stream');
     state.eventSource = es;
 
     es.onopen = () => {
@@ -688,6 +875,15 @@
     };
   }
 
+  function onAuthenticated(user) {
+    state.user = user;
+    dom.loginModal.classList.add('hidden');
+    dom.loginError.classList.add('hidden');
+    dom.logoutBtn.classList.remove('hidden');
+    dom.currentUserLabel.textContent = `👤 ${user.username} · Inicio ${formatDateTime(user.loginAt)}`;
+    connectStream();
+  }
+
   // --- Event Listeners ---
 
   dom.openSidebarBtn.addEventListener('click', () => dom.sidebar.classList.add('open'));
@@ -699,6 +895,28 @@
   dom.stopFollowBtn.addEventListener('click', () => setFollowing(null));
   dom.fitAllBtn.addEventListener('click', fitAllBuses);
 
+  dom.activityBtn.addEventListener('click', () => {
+    dom.activityModal.classList.remove('hidden');
+    loadActivityModal();
+  });
+  dom.closeActivityModalBtn.addEventListener('click', () => dom.activityModal.classList.add('hidden'));
+  dom.refreshActivityBtn.addEventListener('click', loadActivityModal);
+  dom.exportCsvBtn.addEventListener('click', exportSessionsCsv);
+  dom.copyPingUrlBtn.addEventListener('click', () =>
+    copyToClipboard(dom.pingUrlInput.value, 'URL /api/ping copiada')
+  );
+
+  dom.activityTabs.forEach((tab) => {
+    tab.addEventListener('click', () => {
+      dom.activityTabs.forEach((t) => t.classList.remove('active'));
+      tab.classList.add('active');
+      const target = tab.dataset.tab;
+      dom.activityPanes.forEach((pane) => {
+        pane.classList.toggle('hidden', pane.id !== `tab-${target}`);
+      });
+    });
+  });
+
   dom.toggleTrailsBtn.addEventListener('click', () => {
     state.showTrails = !state.showTrails;
     dom.toggleTrailsBtn.classList.toggle('active', state.showTrails);
@@ -707,9 +925,7 @@
     }
   });
 
-  dom.mapStyleSelect.addEventListener('change', (e) => {
-    setMapStyle(e.target.value);
-  });
+  dom.mapStyleSelect.addEventListener('change', (e) => setMapStyle(e.target.value));
 
   dom.searchInput.addEventListener('input', (e) => {
     state.search = e.target.value;
@@ -726,14 +942,52 @@
   });
 
   dom.shareCopyBtn.addEventListener('click', () => {
-    copyToClipboard(dom.shareUrlInput.value);
+    copyToClipboard(dom.shareUrlInput.value, 'Enlace del chofer copiado');
   });
 
-  // Close modals on backdrop click
-  [dom.busModal, dom.shareModal].forEach((modal) => {
+  [dom.busModal, dom.shareModal, dom.activityModal].forEach((modal) => {
     modal.addEventListener('click', (e) => {
       if (e.target === modal) modal.classList.add('hidden');
     });
+  });
+
+  // Login Form Submit
+  dom.loginForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    dom.loginError.classList.add('hidden');
+    dom.loginSubmitBtn.disabled = true;
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          username: dom.loginUserInput.value.trim(),
+          password: dom.loginPassInput.value,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        dom.loginError.textContent = data.error || 'Error al iniciar sesión';
+        dom.loginError.classList.remove('hidden');
+        return;
+      }
+      dom.loginForm.reset();
+      onAuthenticated(data.user);
+      showToast(`Bienvenido, ${data.user.username}`, 'success');
+    } catch {
+      dom.loginError.textContent = 'No se pudo conectar con el servidor.';
+      dom.loginError.classList.remove('hidden');
+    } finally {
+      dom.loginSubmitBtn.disabled = false;
+    }
+  });
+
+  // Logout
+  dom.logoutBtn.addEventListener('click', async () => {
+    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
+    requireLoginUI();
+    showToast('Sesión cerrada');
   });
 
   // Bus Form submit
@@ -821,28 +1075,9 @@
     }
   });
 
-  // PIN Form submit
-  dom.pinForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    state.adminPin = dom.pinInput.value.trim();
-    const res = await fetch('/api/auth/status', {
-      headers: { 'X-Admin-Pin': state.adminPin },
-    });
-    const data = await res.json();
-    if (data.authorized) {
-      sessionStorage.setItem('bustrack_pin', state.adminPin);
-      dom.pinModal.classList.add('hidden');
-      dom.pinError.classList.add('hidden');
-      connectStream();
-    } else {
-      dom.pinError.textContent = 'PIN incorrecto. Intenta de nuevo.';
-      dom.pinError.classList.remove('hidden');
-    }
-  });
-
-  // Periodic refresh of relative timestamps ("hace 12s")
+  // Periodic refresh of relative timestamps & active durations
   setInterval(() => {
-    if (state.buses.size > 0) renderSidebar();
+    if (state.buses.size > 0 && state.user) renderSidebar();
   }, 5000);
 
   // --- Bootstrap ---
@@ -850,13 +1085,11 @@
   async function init() {
     initColorSwatches();
 
-    // Warn if running over plain HTTP on a non-local address (mobile browsers block GPS on HTTP)
     const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
     if (window.location.protocol !== 'https:' && !isLocal) {
       dom.httpsNotice.classList.remove('hidden');
     }
 
-    // Center map near admin's approximate location silently if allowed
     if (navigator.geolocation && !state.hasAutoFitted) {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
@@ -870,20 +1103,16 @@
     }
 
     try {
-      const authRes = await fetch('/api/auth/status', {
-        headers: state.adminPin ? { 'X-Admin-Pin': state.adminPin } : {},
-      });
-      const auth = await authRes.json();
-      if (auth.pinRequired && !auth.authorized) {
-        dom.pinModal.classList.remove('hidden');
-        dom.pinInput.focus();
-        return;
+      const res = await fetch('/api/auth/me', { credentials: 'same-origin' });
+      const auth = await res.json();
+      if (auth.authenticated && auth.user) {
+        onAuthenticated(auth.user);
+      } else {
+        requireLoginUI();
       }
     } catch {
-      // proceed to stream which will show reconnecting
+      requireLoginUI();
     }
-
-    connectStream();
   }
 
   init();
