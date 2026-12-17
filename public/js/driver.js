@@ -76,7 +76,7 @@
       update();
       bat.addEventListener('levelchange', update);
     } catch {
-      // Optional
+      // Opcional
     }
   }
 
@@ -84,12 +84,12 @@
     if (!('wakeLock' in navigator)) return;
     try {
       state.wakeLock = await navigator.wakeLock.request('screen');
-      dom.wakeLockNote.textContent = 'Pantalla activa automáticamente mientras compartes tu ubicación.';
+      dom.wakeLockNote.textContent = 'La pantalla permanecerá activa automáticamente mientras compartes tu ubicación.';
       state.wakeLock.addEventListener('release', () => {
         state.wakeLock = null;
       });
     } catch {
-      // Optional
+      // Opcional
     }
   }
 
@@ -98,7 +98,7 @@
       try {
         await state.wakeLock.release();
       } catch {
-        // ignore
+        // Ignorar
       }
       state.wakeLock = null;
     }
@@ -133,7 +133,7 @@
       });
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.error || 'Error enviando ubicación');
+        throw new Error(errData.error || 'Error al enviar los datos');
       }
       state.sentCount += 1;
       hideAlert();
@@ -145,7 +145,7 @@
       dom.lastUpdateText.textContent = `Último envío: ${new Date().toLocaleTimeString()}`;
       dom.lastUpdateText.classList.remove('hidden');
     } catch (err) {
-      showAlert(`Sin conexión (${err.message}). Reintentando...`, true);
+      showAlert(`Sin conexión (${err.message}). Intentando nuevamente...`, true);
     }
   }
 
@@ -205,7 +205,7 @@
     releaseWakeLock();
 
     if (notifyServer && token) {
-      fetch(`/api/driver/${encodeURIComponent(token)}/stop`, { method: 'POST' }).catch(() => {});
+      fetch(`/api/driver/${encodeURIComponent(token)}/stop`, { method: 'POST' }).catch(() => { });
     }
   }
 
@@ -240,14 +240,14 @@
     try {
       const res = await fetch(`/api/driver/${encodeURIComponent(token)}`);
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Enlace no encontrado');
+      if (!res.ok) throw new Error(data.error || 'No se pudo encontrar el enlace');
 
       state.person = data;
       document.title = `${data.name} — Ubicación en Vivo`;
       dom.busName.textContent = data.name;
       dom.busColorDot.style.background = data.color || '#2563eb';
 
-      // Auto-start immediately on open without extra clicks
+      // Iniciar automáticamente al abrir, sin necesidad de pulsar ningún botón
       startTracking();
     } catch (err) {
       dom.busName.textContent = 'Enlace no válido';
