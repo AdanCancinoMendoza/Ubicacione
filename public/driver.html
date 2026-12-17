@@ -1,173 +1,41 @@
 <!DOCTYPE html>
 <html lang="es">
-
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#0f0f0f" />
-
-  <title></title>
-
-  <link rel="stylesheet" href="../public/css/driver.css" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>Ubicación en Vivo — GeoLink</title>
+  <link rel="stylesheet" href="/css/driver.css" />
 </head>
-
 <body>
-
-  <header class="youtube-header">
-    <div class="header-left">
-      <div class="menu-icon">
-        <span></span>
-        <span></span>
-        <span></span>
+  <main class="minimal-shell">
+    <section id="statusCard" class="minimal-card status-waiting">
+      <div class="person-pill">
+        <span class="bus-dot" id="busColorDot"></span>
+        <span id="busName">Conectando...</span>
       </div>
 
-      <div class="youtube-logo">
-        <div class="logo-play">▶</div>
-        <span></span>
-      </div>
-    </div>
-
-    <div class="header-right">
-      <span class="live-indicator"></span>
-      <span class="header-status"></span>
-    </div>
-  </header>
-
-  <main class="youtube-container">
-
-    <section class="video-section">
-
-      <div class="video-player">
-
-        <div class="player-background">
-          <div class="map-decoration map-decoration-1"></div>
-          <div class="map-decoration map-decoration-2"></div>
-          <div class="map-decoration map-decoration-3"></div>
-
-          <div class="location-animation">
-            <div class="location-pulse"></div>
-            <div class="location-icon" id="signalIcon">📍</div>
-          </div>
-
-          <div class="player-message">
-            <span id="statusTitle">Conectando...</span>
-            <p id="statusDesc">
-              Acepta el permiso de ubicación en tu navegador para comenzar automáticamente.
-            </p>
-          </div>
-        </div>
-
-        <div class="player-controls">
-          <div class="progress-container">
-            <div class="progress-bar"></div>
-          </div>
-
-          <div class="controls-bottom">
-            <div class="controls-left">
-              <span class="play-icon">▶</span>
-              <span class="player-time"></span>
-            </div>
-
-            <div class="controls-right">
-              <span></span>
-            </div>
-          </div>
-        </div>
-
+      <div class="signal-ring">
+        <div class="signal-core" id="signalIcon">📍</div>
       </div>
 
-      <div class="video-info">
+      <h1 id="statusTitle">Iniciando ubicación en vivo...</h1>
+      <p id="statusDesc">Acepta el permiso de ubicación en tu navegador para comenzar automáticamente.</p>
+      <p id="lastUpdateText" class="last-update hidden"></p>
 
-        <h1>Seguimiento de ubicación en tiempo real</h1>
+      <div id="alertBox" class="alert-box hidden" role="alert"></div>
 
-        <div class="video-meta">
-          <div class="channel-avatar">G</div>
-
-          <div class="channel-info">
-            <strong>GeoLink</strong>
-            <span>Sistema de seguimiento</span>
-          </div>
-
-          <div class="person-pill">
-            <span class="bus-dot" id="busColorDot"></span>
-            <span id="busName">Conectando...</span>
-          </div>
-        </div>
-
-        <div class="description-box">
-
-          <div class="description-header">
-            <span>Estado de transmisión</span>
-            <span class="secure-label">● CONEXIÓN SEGURA</span>
-          </div>
-
-          <p id="lastUpdateText" class="last-update hidden"></p>
-
-          <div id="alertBox" class="alert-box hidden" role="alert"></div>
-
-          <div class="actions">
-            <button id="retryBtn" class="btn-big btn-start hidden">
-              ▶ Activar ubicación
-            </button>
-
-            <button id="finishBtn" class="btn-outline hidden">
-              Dejar de compartir
-            </button>
-          </div>
-
-          <p id="wakeLockNote" class="hint-text">
-            Mantén esta pestaña abierta mientras compartes tu ubicación.
-          </p>
-
-        </div>
-
+      <div class="actions">
+        <button id="retryBtn" class="btn-big btn-start hidden">Activar ubicación</button>
+        <button id="finishBtn" class="btn-outline hidden">Dejar de compartir</button>
       </div>
 
+      <p id="wakeLockNote" class="hint-text">
+        Mantén esta pestaña abierta mientras compartes tu ubicación.
+      </p>
     </section>
-
-    <aside class="sidebar">
-
-      <div class="sidebar-heading">
-        <h2>GeoLink</h2>
-        <span>Información</span>
-      </div>
-
-      <div class="suggestion-card">
-        <div class="suggestion-thumbnail">
-          <span>📍</span>
-        </div>
-
-        <div class="suggestion-info">
-          <strong>Ubicación en vivo</strong>
-          <p>Comparte tu posición en tiempo real.</p>
-          <span>Seguimiento GPS</span>
-        </div>
-      </div>
-
-      <div class="suggestion-card">
-        <div class="suggestion-thumbnail">
-          <span></span>
-        </div>
-
-        <div class="suggestion-info">
-          <strong></strong>
-          <p>.</p>
-          <span></span>
-        </div>
-      </div>
-
-      <div class="sidebar-note">
-        <span>ℹ️</span>
-        <p>
-        </p>
-      </div>
-
-    </aside>
-
   </main>
 
   <script src="/js/driver.js"></script>
-
 </body>
-
 </html>
